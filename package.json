@@ -1,0 +1,33 @@
+{
+  "name": "mdm-workspace",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit && vite build",
+    "desktop": "electron desktop/main.cjs",
+    "db": "node scripts/db.mjs",
+    "test": "node scripts/test.mjs"
+  },
+  "dependencies": {
+    "ag-grid-community": "37.0.0",
+    "ag-grid-vue3": "37.0.0",
+    "lucide-vue-next": "^0.577.0",
+    "pinia": "^3.0.0",
+    "vue": "^3.5.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^6.0.0",
+    "electron": "^42.0.0",
+    "pg": "^8.23.1",
+    "playwright-core": "^1.58.0",
+    "prettier": "^3.8.0",
+    "sass": "^1.96.0",
+    "typescript": "~5.9.3",
+    "vite": "^7.3.0",
+    "vue-tsc": "^3.2.0"
+  },
+  "optionalDependencies": {
+    "@embedded-postgres/windows-x64": "18.7.0-beta.19"
+  }
+}

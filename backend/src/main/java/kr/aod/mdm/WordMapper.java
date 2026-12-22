@@ -1,0 +1,92 @@
+package kr.aod.mdm;
+
+import org.apache.ibatis.annotations.*;
+import java.util.List;
+
+@Mapper
+interface WordMapper {
+    String SELECT = """
+        SELECT REQ_ID::text, WORD_ID::text, STD_DIV_CD, APPLY_TYPE, STATUS_CD,
+        WORD_NM, ENG_NM, ENG_ABBR_NM, CLASS_YN, WORD_DESC, APPLICANT,
+        APPLY_DTM, PROCESSED_DTM, PROCESSOR, REJECT_REASON, BASE_ID::text, TARGET_CD, DETAIL::text
+        FROM TBED_WORD_REQUEST
+        """;
+    String FILTER = """
+        WHERE (#{category}='' OR DETAIL->>'category'=#{category})
+        AND (#{target}='' OR TARGET_CD=#{target})
+        AND (#{groupFilter}='' OR DETAIL->>'groupNm'=#{groupFilter} OR DETAIL->>'codeType'=#{groupFilter} OR DETAIL->>'category'=#{groupFilter})
+        AND ((#{view}='words' AND CURRENT_YN)
+          OR (#{view}='requests' AND APPLICANT=#{user})
+          OR (#{view}='pending' AND REQ_ID IN (SELECT req_id FROM tbst_turn WHERE owner_id=#{user}))
+          OR (#{view}='history' AND WORD_ID::text=#{id} AND (STATUS_CD IN ('APPROVED','EXPIRED') OR APPLICANT=#{user} OR EXISTS (SELECT 1 FROM TBST_REVIEW v WHERE v.req_id=TBED_WORD_REQUEST.req_id AND v.owner_id=#{user}))))
+        AND (#{div}='' OR STD_DIV_CD=#{div})
+        AND (#{status}='' OR STATUS_CD=#{status})
+        AND (strpos(lower(WORD_NM),lower(#{q}))>0 OR strpos(lower(ENG_NM),lower(#{q}))>0
+          OR strpos(lower(WORD_DESC),lower(#{q}))>0 OR strpos(lower(DETAIL->>'groupNm'),lower(#{q}))>0
+          OR strpos(lower(DETAIL->>'infoType'),lower(#{q}))>0
+          OR EXISTS (SELECT 1 FROM TBED_WORD_REQUEST alias WHERE alias.CURRENT_YN
+          AND alias.TARGET_CD='SYNONYM' AND alias.DETAIL->>'parentId'=TBED_WORD_REQUEST.WORD_ID::text
+          AND strpos(lower(alias.WORD_NM),lower(#{q}))>0)
+          OR strpos(lower(ENG_ABBR_NM),lower(#{q}))>0)
+        """;
+    @Select(SELECT + FILTER + " ORDER BY CASE WHEN #{view}='history' THEN COALESCE(PROCESSED_DTM,APPLY_DTM) ELSE APPLY_DTM END DESC, REQ_ID LIMIT #{size} OFFSET #{offset}")
+    List<Word> list(String view,String user,String id,String div,String status,String target,String groupFilter,String category,String q,int size,long offset);
+    @Select("SELECT count(*) FROM TBED_WORD_REQUEST " + FILTER)
+    long count(String view,String user,String id,String div,String status,String target,String groupFilter,String category,String q);
+    @Select(SELECT+" WHERE WORD_ID=CAST(#{id} AS uuid) AND CURRENT_YN")
+    Word current(String id);
+    @Select(SELECT+" WHERE APPLICANT=#{user} AND STATUS_CD='TEMP' ORDER BY APPLY_DTM DESC")
+    List<Word> drafts(String user);
+    @Select(SELECT+" WHERE REQ_ID IN (SELECT req_id FROM mdm_sheet_item WHERE sheet_id=#{sheet}) ORDER BY TARGET_CD,WORD_NM,REQ_ID")
+    List<Word> sheet(long sheet);
+    @Select(SELECT+" WHERE STATUS_CD='REJECTED' AND REQ_ID IN (SELECT origin FROM mdm_sheet_item WHERE sheet_id=#{sheet})")
+    List<Word> rejectedOrigins(long sheet);
+    @Select(SELECT+" WHERE REQ_ID=ANY(string_to_array(#{ids},',')::uuid[]) AND STATUS_CD<>'TEMP'")
+    List<Word> submittedRevisions(String ids);
+    @Select(SELECT+" WHERE REQ_ID=CAST(#{id} AS uuid)")
+    Word revision(String id);
+    @Select(SELECT+" WHERE REQ_ID=CAST(#{id} AS uuid) FOR UPDATE")
+    Word lock(String id);
+    @Select(SELECT+"""
+        WHERE NAMESPACE_CD=#{namespace} AND STD_DIV_CD=#{div} AND (CURRENT_YN OR STATUS_CD IN ('APPLIED','IN_REVIEW'))
+        AND WORD_ID::text != #{exclude}
+        AND (WORD_NM=#{name} OR (TARGET_CD=#{target} AND #{abbr}!='' AND ENG_ABBR_NM=#{abbr})) LIMIT 1
+        """)
+    Word duplicate(String div,String name,String abbr,String exclude,String namespace,String target);
+    @Select(SELECT+"""
+        WHERE NAMESPACE_CD='WORD' AND STD_DIV_CD=#{div} AND (CURRENT_YN OR STATUS_CD IN ('APPLIED','IN_REVIEW'))
+        AND WORD_ID::text != #{exclude}
+        AND (WORD_NM=#{name} OR (TARGET_CD='WORD' AND (ENG_ABBR_NM=#{abbr} OR (#{strict} AND upper(ENG_NM)=#{eng})))) ORDER BY CURRENT_YN, APPLY_DTM
+        """)
+    List<Word> collisions(String div,String name,String abbr,String exclude,String eng,boolean strict);
+    @Select(SELECT+" WHERE WORD_ID=CAST(#{wordId} AS uuid) AND STATUS_CD IN ('APPLIED','IN_REVIEW') LIMIT 1")
+    Word pendingFor(String wordId);
+    @Select(SELECT+" WHERE CURRENT_YN AND STD_DIV_CD=#{div} ORDER BY WORD_NM")
+    List<Word> catalog(String div);
+    @Select(SELECT+" WHERE WORD_ID=CAST(#{id} AS uuid) AND STATUS_CD IN ('APPROVED','EXPIRED') ORDER BY PROCESSED_DTM DESC LIMIT 1")
+    Word latest(String id);
+    @Select("SELECT 1 FROM pg_advisory_xact_lock(hashtext(#{div}))")
+    int serialize(String div);
+    @Insert("""
+        INSERT INTO TBED_WORD_REQUEST
+        (REQ_ID,WORD_ID,STD_DIV_CD,APPLY_TYPE,STATUS_CD,WORD_NM,ENG_NM,ENG_ABBR_NM,
+        CLASS_YN,WORD_DESC,APPLICANT,BASE_ID,TARGET_CD,DETAIL)
+        VALUES(CAST(#{reqId} AS uuid),CAST(#{wordId} AS uuid),#{stdDivCd},#{applyType},#{statusCd},
+        #{wordNm},#{engNm},#{engAbbrNm},#{classYn},#{wordDesc},#{applicant},CAST(#{baseId} AS uuid),#{targetTypeCd},CAST(#{attrs} AS jsonb))
+        ON CONFLICT (REQ_ID) DO UPDATE SET DETAIL=EXCLUDED.DETAIL, WORD_NM=EXCLUDED.WORD_NM, ENG_NM=EXCLUDED.ENG_NM,
+        ENG_ABBR_NM=EXCLUDED.ENG_ABBR_NM, CLASS_YN=EXCLUDED.CLASS_YN, WORD_DESC=EXCLUDED.WORD_DESC,
+        STD_DIV_CD=EXCLUDED.STD_DIV_CD,STATUS_CD=EXCLUDED.STATUS_CD,APPLY_DTM=now()
+        WHERE TBED_WORD_REQUEST.STATUS_CD='TEMP' AND TBED_WORD_REQUEST.APPLICANT=EXCLUDED.APPLICANT
+        """)
+    int save(Word w);
+    @Update("UPDATE TBED_WORD_REQUEST SET CURRENT_YN=false WHERE REQ_ID=CAST(#{id} AS uuid) AND CURRENT_YN")
+    int retire(String id);
+    @Update("""
+        UPDATE TBED_WORD_REQUEST SET STATUS_CD=#{state},PROCESSOR=#{actor},PROCESSED_DTM=now(),
+        CURRENT_YN=(#{state}='APPROVED' AND APPLY_TYPE!='DELETE'),REJECT_REASON=#{reason}
+        WHERE REQ_ID=CAST(#{id} AS uuid) AND STATUS_CD IN ('APPLIED','IN_REVIEW')
+        """)
+    int decide(String id,String state,String actor,String reason);
+    @Insert("INSERT INTO TBST_WORD_AUDIT(REQ_ID,ACTOR,EVENT_CD) VALUES(CAST(#{id} AS uuid),#{actor},#{state})")
+    void audit(String id,String actor,String state);
+}

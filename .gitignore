@@ -1,0 +1,14 @@
+.local/
+node_modules/
+dist/
+.gradle/
+build/
+.env
+.env.*
+!.env.example
+*.pem
+*.p12
+*.key
+*.log
+test-results/
+*.tsbuildinfo
