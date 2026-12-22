@@ -57,6 +57,35 @@ export async function testDatabases(
     await send("databases" + path + "objects?scope=C", null, writer, 403);
     await send("databases" + path + "apply", await rev(), writer, 403);
     await send("databases" + path + "apply", { revision: 0 }, admin, 409);
+    const key = ({ schema_nm, kind, parent_nm, name, change }) => ({
+      schema_nm,
+      kind,
+      parent_nm,
+      name,
+      change,
+    });
+    const selected = [
+      key((await objects("C")).rows.find((x) => x.kind === "TABLE")),
+    ];
+    const before = await rev();
+    assert.equal(await call(path + "apply", { ...before, selected }), 1);
+    assert.equal((await user()).rows.length, 1);
+    await send(
+      "databases" + path + "apply",
+      { ...before, selected },
+      admin,
+      409,
+    );
+    await send(
+      "databases" + path + "apply",
+      { ...(await rev()), selected: [] },
+      admin,
+      400,
+    );
+    assert.equal(
+      (await objects("C")).rows.find((x) => x.kind === "TABLE").change,
+      "SAME",
+    );
     await call(path + "apply", await rev());
     const result = await user();
     for (const type of [
@@ -76,6 +105,13 @@ export async function testDatabases(
     alter table ${a}.customer add column country text; drop sequence ${b}.counter`);
     await collect();
     const changes = await objects("C");
+    const update = key(changes.rows.find((r) => r.change === "UPDATE"));
+    assert.equal(
+      await call(path + "apply", { ...(await rev()), selected: [update] }),
+      1,
+    );
+    assert.ok((await objects("C")).rows.some((r) => r.change === "DELETE"));
+    assert.ok((await objects("C")).rows.some((r) => r.change === "NEW"));
     for (const t of ["NEW", "UPDATE", "DELETE"])
       assert.ok(
         changes.rows.some((r) => r.change === t),
@@ -143,6 +179,54 @@ export async function testDatabases(
     } finally {
       await db.query(`alter schema ${b}_hidden rename to ${b}`);
     }
+    const access = "settings/access";
+    const version = async () => (await send(access, null, admin)).revision;
+    const collectRole = await send(
+      access,
+      {
+        type: "ROLE",
+        name: "수집팀",
+        rules: [{ code: "SCHEMA_COLLECT", scope: "SYSTEM", target: system }],
+        revision: await version(),
+      },
+      admin,
+    );
+    await send(
+      access,
+      {
+        type: "USER",
+        id: "writer",
+        rules: [{ code: collectRole.id, scope: "DB", target: id }],
+        revision: await version(),
+      },
+      admin,
+    );
+    const inventory = (await send("databases?inventory=true")).databases;
+    assert.deepEqual(
+      inventory.filter((d) => d.can_collect).map((d) => d.id),
+      [id],
+    );
+    assert.ok(inventory.every((d) => !("host" in d) && !("account" in d)));
+    const outside = inventory.find((d) => d.id !== id);
+    await send(
+      "databases/" + outside.id + "/collect",
+      { revision: outside.revision },
+      writer,
+      403,
+    );
+    await send("databases" + path + "collect", await rev(), writer);
+    await send("databases" + path + "retire", await rev(), writer, 403);
+    await send("databases" + path + "apply", await rev(), writer, 403);
+    await call(path + "retire", await rev());
+    assert.ok(!(await current()));
+    const retired = (
+      await db.query(
+        "select next_run,retired_by from mdm_database where id=$1",
+        [id],
+      )
+    ).rows[0];
+    assert.deepEqual(retired, { next_run: null, retired_by: "admin" });
+    console.log("PASS selected changes, collector scope, database retirement");
     console.log(
       "PASS DB unchanged target retains schedule and failed scan preserves snapshots",
     );

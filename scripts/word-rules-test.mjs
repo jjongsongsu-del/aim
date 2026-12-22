@@ -154,11 +154,12 @@ export async function testWordRules(send, writer, admin, form, url, other, db) {
     await p.screenshot({ path: ".local/word-policy.png" });
     await p.keyboard.press("Escape");
     await p.reload();
+    await click("표준 신청");
     await click("신규");
     const name = p.locator("#wordNm"),
       abbr = p.locator("#engAbbrNm"),
       bubble = p.locator(".bubble");
-    const addButton = p.getByRole("button", { name: "신청 추가", exact: true });
+    const addButton = p.getByRole("button", { name: "신청추가(S)", exact: true });
     assert.equal(
       await p.getByRole("button", { name: "중복확인", exact: true }).count(),
       0,
@@ -210,7 +211,7 @@ export async function testWordRules(send, writer, admin, form, url, other, db) {
     assert.ok(await addButton.isDisabled());
     await p.locator('[data-check="duplicate"]').waitFor();
     await abbr.fill("RELCO");
-    await click("신청 추가");
+    await click("신청추가(S)");
     await p.getByText("신청서 작성에 추가했습니다.").waitFor();
     await p.locator(".detail .status.STAGED").waitFor();
     const staged = await send("approval/requests?statusCd=STAGED&keyword=관계사", null, writer);
@@ -237,6 +238,7 @@ export async function testWordRules(send, writer, admin, form, url, other, db) {
     assert.equal(await select("일괄신청 표준구분").inputValue(), "INFO");
     await p.keyboard.press("Escape");
     await p.reload();
+    await click("표준 신청");
     assert.equal(await select("신청서 표준구분").inputValue(), "INFO");
     await select("신청서 표준구분").selectOption("INST");
     await click("표준 조회");

@@ -208,8 +208,9 @@ export async function testFields(send, writer, reviewer, admin, url, db) {
     await click("적용", fm);
     await fm.getByRole("status").waitFor();
     await p.screenshot({ path: ".local/custom-admin.png" });
-    await click("닫기", p.locator(".toolsDialog[open]"));
+    await click("업무 화면으로");
     await p.getByLabel("개발 계정 전환").selectOption("writer");
+    await click("표준 신청");
     await click("신규");
     const area = p.locator(".customSection");
     await area.getByLabel("소관 부서").fill("개발팀");
@@ -294,7 +295,7 @@ export async function testFields(send, writer, reviewer, admin, url, db) {
       .getByLabel("관리팀", { exact: true })
       .scrollIntoViewIfNeeded();
     await p.screenshot({ path: ".local/custom-batch.png" });
-    await click("신청 추가");
+    await click("신청추가(S)");
     await p.locator("dialog.sheet[open]").waitFor();
     assert.deepEqual(
       (

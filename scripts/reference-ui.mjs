@@ -9,6 +9,7 @@ const click = (name) => p.getByRole("button", { name, exact: true }).click();
 try {
   for (const kind of ["WORD", "TERM", "DOMAIN", "CODE"]) {
     await p.goto("http://127.0.0.1:18180/");
+    await click("표준 신청");
     await click("신규");
     await p.locator('select[aria-label="표준대상"]').selectOption(kind);
     await p.locator("#wordNm").fill("고객");
@@ -25,6 +26,9 @@ try {
       await click("분할");
       await p.locator(".termSplit .trigger").waitFor();
       assert.ok(await p.locator("#engNm").evaluate(el=>el.readOnly));
+    } else if(kind==="CODE"){
+      assert.equal(await p.locator("#engNm").count(),0);
+      assert.ok(await p.locator("#engAbbrNm").evaluate(el=>el.readOnly));
     }else assert.match(await p.locator("#engNm").inputValue(), /customer|client/i);
     assert.ok(await p.locator("#description").inputValue());
     console.log("PASS", kind);

@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, onMounted, onUnmounted, watch } from "vue";
+import { computed, ref, onMounted, watch } from "vue";
 import {
   Database,
-  LayoutDashboard,
   Server,
   Plus,
   RefreshCw,
@@ -10,11 +9,28 @@ import {
   Settings2,
 } from "lucide-vue-next";
 import { useSession } from "./session";
+const props = defineProps<{
+  embedded?: boolean;
+  inventory?: boolean;
+  initialSystem?: string;
+  initialHistory?: boolean;
+}>();
 const session = useSession(),
-  admin = session.role === "admin";
+  admin = !!props.embedded && session.canAdmin;
 type SystemRow = { id: string; name: string; description: string };
 type Environment = { code: string; label: string; enabled: boolean };
+const families = {
+  "": "데이터베이스",
+  TABLE: "테이블",
+  COLUMN: "컬럼",
+  OTHER: "기타오브젝트",
+};
+const family = ref<keyof typeof families>("");
 type DatabaseRow = {
+  can_collect: boolean;
+  totals?: Partial<
+    Record<"C" | "M", { tables: number; columns: number; others: number }>
+  >;
   id: string;
   system_id: string;
   label: string;
@@ -102,6 +118,34 @@ const scope = ref<Scope>(admin ? "C" : "M"),
   filters = ref<{ schema_nm: string; kind: string }[]>([]),
   rows = ref<Item[]>([]),
   selected = ref<Item>();
+const checked = ref<Record<string, Item>>({});
+const keyOf = (r: Item) =>
+  JSON.stringify([r.schema_nm, r.kind, r.parent_nm, r.name, r.change]);
+const eligible = computed(() => rows.value.filter((r) => r.change !== "SAME"));
+function toggle(row: Item, active: boolean) {
+  if (active) checked.value[keyOf(row)] = row;
+  else delete checked.value[keyOf(row)];
+}
+function changeFamily(next: keyof typeof families) {
+  if (panel.value && !confirm("작성 중인 설정을 닫을까요?")) return;
+  family.value = next;
+  run(() => select(id.value, scope.value === "H" ? "M" : scope.value));
+}
+const types = computed(() =>
+  [...new Set(filters.value.map((f) => f.kind))]
+    .filter((k) => {
+      const table = ["TABLE", "PARTITIONED TABLE", "FOREIGN TABLE"].includes(k);
+      return (
+        !family.value ||
+        (family.value === "TABLE"
+          ? table
+          : family.value === "COLUMN"
+            ? k === "COLUMN"
+            : !table && k !== "COLUMN")
+      );
+    })
+    .sort(),
+);
 const query = ref(""),
   schema = ref(""),
   kind = ref(""),
@@ -148,7 +192,9 @@ async function run(fn: () => Promise<void>) {
   }
 }
 async function refresh() {
-  const result = await api("?manage=" + admin);
+  const result = await api(
+    "?manage=" + admin + "&inventory=" + !!props.inventory,
+  );
   systems.value = result.systems;
   codes.value = result.codes;
   dbs.value = result.databases;
@@ -157,31 +203,36 @@ async function refresh() {
 async function feed() {
   syncs.value = await api("/dashboard");
 }
-let timer: number;
 onMounted(() => {
-  const update = () => {
-    if (!document.hidden && session.token) feed().catch(() => {});
-  };
-  update();
-  timer = window.setInterval(update, 60000);
+  if (props.embedded) open(props.initialHistory, props.initialSystem);
 });
-onUnmounted(() => clearInterval(timer));
-defineExpose({open})
-function open(home = false) {
+defineExpose({
+  open,
+  canLeave: () =>
+    !busy.value &&
+    (!panel.value || confirm("작성 중인 데이터베이스 설정을 닫을까요?")),
+});
+function open(home = false, systemId?: string) {
   dashboard.value = home;
   panel.value = "";
-  modal.value?.showModal();
+  if (!props.embedded) modal.value?.showModal();
   run(async () => {
     await refresh();
     await feed();
-    if (!home) await select(id.value);
+    if (!home)
+      await select(
+        systemId
+          ? dbs.value.find((d) => d.system_id === systemId)?.id || ""
+          : id.value,
+        props.inventory ? "M" : admin ? "C" : "M",
+      );
   });
 }
 function close() {
   if (busy.value) return;
   editor.value.password = "";
   panel.value = "";
-  modal.value?.close();
+  if (!props.embedded) modal.value?.close();
 }
 async function search(index = 0) {
   rows.value = [];
@@ -192,6 +243,8 @@ async function search(index = 0) {
   if (!current.value) return;
   const params = new URLSearchParams({
     scope: scope.value,
+    family: family.value,
+    inventory: String(!!props.inventory),
     keyword: query.value.trim(),
     schema: schema.value,
     kind: kind.value,
@@ -217,6 +270,7 @@ async function search(index = 0) {
 }
 async function select(key: string, target: Scope = admin ? "C" : "M") {
   dashboard.value = false;
+  checked.value = {};
   panel.value = "";
   id.value = key;
   scope.value = target;
@@ -369,18 +423,50 @@ async function save() {
   await select(key);
   notice.value = "DB와 대상 스키마를 등록했습니다.";
 }
-async function execute(task: "collect" | "apply") {
+async function retire() {
   const d = current.value!;
   if (
-    task === "apply" &&
     !confirm(
-      "필터와 관계없이 최신 수집본 전체를 반영합니다. 수집본에서 사라진 객체는 관리스키마에서도 폐기됩니다. 진행하시겠습니까?",
+      d.label +
+        " 데이터베이스를 폐기할까요? 수집 예약을 중단하고 현황에서 제외합니다. 기존 이력은 보존됩니다.",
     )
   )
     return;
-  const n = await api("/" + d.id + "/" + task, { revision: d.revision });
+  await api("/" + d.id + "/retire", { revision: d.revision });
   await refresh();
-  await select(d.id, task === "collect" ? "C" : "M");
+  await select(id.value, "M");
+  notice.value = d.label + " 폐기 완료";
+}
+async function execute(task: "collect" | "apply", partial = false) {
+  const d = current.value!;
+  const selected = partial
+    ? Object.values(checked.value).map(
+        ({ schema_nm, kind, parent_nm, name, change }) => ({
+          schema_nm,
+          kind,
+          parent_nm,
+          name,
+          change,
+        }),
+      )
+    : undefined;
+  if (
+    task === "apply" &&
+    !confirm(
+      selected
+        ? "선택한 " +
+            selected.length +
+            "건만 관리스키마에 적용합니다. 선택하지 않은 연관 객체는 그대로 유지됩니다. 계속할까요?"
+        : "필터와 선택에 관계없이 최신 수집본 전체를 반영합니다. 수집본에서 사라진 객체는 관리스키마에서도 폐기됩니다. 진행할까요?",
+    )
+  )
+    return;
+  const n = await api("/" + d.id + "/" + task, {
+    revision: d.revision,
+    selected,
+  });
+  await refresh();
+  await select(d.id, task === "collect" || partial ? "C" : "M");
   notice.value =
     task === "collect"
       ? "수집 완료 · 차이 " + n + "건"
@@ -437,36 +523,44 @@ async function reset() {
 }
 </script>
 <template>
-  <button v-if="!admin" @click="open(false)">
-    <Database />관리스키마
-  </button>
-  <button
-    @click="open(true)"
-    :title="
-      syncs.length
-        ? date(syncs[0].event_at) + ' · ' + syncs[0].label
-        : '자동 동기화 현황'
-    "
-  >
-    <LayoutDashboard />대시보드
-    <span v-if="syncs.length" class="syncBadge"
-      >최근 {{ syncs[0].total }}건</span
+  <button v-if="!embedded" @click="open(false)"><Database />관리스키마</button>
+  <Teleport to="body" :disabled="embedded">
+    <component
+      :is="embedded ? 'div' : 'dialog'"
+      class="dbDesk"
+      ref="modal"
+      @cancel.prevent="close"
     >
-  </button>
-  <Teleport to="body">
-    <dialog class="dbDesk" ref="modal" @cancel.prevent="close">
-      <div class="dbTop">
+      <div class="workNav" v-if="inventory">
+        <button
+          v-for="(name, key) in families"
+          :class="{ on: family === key && !dashboard }"
+          :disabled="busy"
+          @click="changeFamily(key)"
+        >
+          {{ name }}
+        </button>
+        <button
+          class="push"
+          :disabled="busy || !!panel"
+          :class="{ on: dashboard }"
+          @click="open(!dashboard)"
+        >
+          {{ dashboard ? "목록으로" : "자동 동기화 이력" }}
+        </button>
+      </div>
+      <div v-if="!embedded" class="dbTop">
         <h2>
           <Database />{{
             dashboard
-              ? "데이터베이스 대시보드"
+              ? "자동 동기화 이력"
               : admin
                 ? "데이터베이스 관리"
                 : "관리스키마"
           }}
         </h2>
         <button class="push" :disabled="busy" @click="open(!dashboard)">
-          {{ dashboard ? "관리스키마 보기" : "대시보드" }}
+          {{ dashboard ? "관리스키마 보기" : "자동 동기화 이력" }}
         </button>
         <button :disabled="busy" @click="close">닫기</button>
       </div>
@@ -531,7 +625,7 @@ async function reset() {
             </p>
           </div>
         </template>
-        <div class="dbLayout" v-else>
+        <div class="dbLayout" :class="{ inventory }" v-else>
           <aside>
             <div class="dbRow">
               <b>시스템 · DB</b
@@ -548,6 +642,7 @@ async function reset() {
             >
               <Settings2 />운영유형 공통코드
             </button>
+            <p v-if="!systems.length">등록된 시스템이 없습니다.</p>
             <div class="system" v-for="s in systems" :key="s.id">
               <div class="dbRow">
                 <Server /><b>{{ s.name }}</b>
@@ -565,10 +660,36 @@ async function reset() {
                 v-for="d in dbs.filter((d) => d.system_id === s.id)"
                 class="node"
                 :class="{ chosen: d.id === id && !panel }"
-                @click="run(() => select(d.id))"
+                @click="
+                  run(() =>
+                    select(
+                      d.id,
+                      inventory && scope !== 'H' ? scope : admin ? 'C' : 'M',
+                    ),
+                  )
+                "
               >
-                <Database />{{ d.label
-                }}<small>{{ envName(d.environment) }}</small>
+                <span class="dbName"
+                  ><Database />{{ d.label
+                  }}<small>{{ envName(d.environment) }}</small></span
+                >
+                <span class="miniCounts" v-if="inventory">
+                  <span v-for="heading in ['구분', '테이블', '컬럼', '기타']">{{
+                    heading
+                  }}</span>
+                  <template v-for="side in ['C', 'M'] as const">
+                    <span>{{ side === "C" ? "수집" : "관리" }}</span>
+                    <b>{{
+                      (d.totals?.[side]?.tables || 0).toLocaleString()
+                    }}</b>
+                    <b>{{
+                      (d.totals?.[side]?.columns || 0).toLocaleString()
+                    }}</b>
+                    <b>{{
+                      (d.totals?.[side]?.others || 0).toLocaleString()
+                    }}</b>
+                  </template>
+                </span>
               </button>
             </div>
           </aside>
@@ -803,6 +924,7 @@ async function reset() {
                   class="push"
                   @click="
                     run(async () => {
+                      checked = {};
                       await refresh();
                       await search();
                     })
@@ -813,18 +935,21 @@ async function reset() {
                 <template v-if="admin"
                   ><button @click="editDb(current.system_id, current)">
                     DB 수정</button
-                  ><button @click="schedule">수집 스케줄</button
-                  ><button
-                    class="primary"
-                    @click="run(() => execute('collect'))"
-                  >
-                    메타수집
-                  </button></template
+                  ><button @click="run(retire)" class="bad">DB 폐기</button>
+                  <button @click="schedule">수집 스케줄</button>
+                </template>
+                <button
+                  v-if="current.can_collect"
+                  class="primary"
+                  @click="run(() => execute('collect'))"
                 >
+                  메타수집
+                </button>
               </div>
               <p v-if="current.description">{{ current.description }}</p>
               <div class="dbRow stamps">
-                <span v-if="admin">수집 {{ date(current.collected_at) }}</span
+                <span v-if="admin || inventory"
+                  >수집 {{ date(current.collected_at) }}</span
                 ><span>반영 {{ date(current.published_at) }}</span
                 ><span v-if="admin && current.next_run"
                   >다음 실행 {{ date(current.next_run) }} ·
@@ -834,22 +959,38 @@ async function reset() {
               <p class="bad" v-if="admin && current.last_error">
                 {{ current.last_error }}
               </p>
-              <div v-if="admin" class="tabs">
+              <div v-if="admin || inventory" class="tabs">
                 <button
                   v-for="(text, s) in scopes"
+                  v-show="admin || s !== 'H'"
                   :class="{ on: scope === s }"
                   @click="run(() => select(id, s))"
                 >
                   {{ text }}
                 </button>
-                <button
-                  class="push"
-                  v-if="scope === 'C'"
-                  :disabled="!current.collected_at"
-                  @click="run(() => execute('apply'))"
-                >
-                  관리스키마 반영
-                </button>
+                <template v-if="admin && scope === 'C'">
+                  <button
+                    class="push"
+                    :disabled="!Object.keys(checked).length"
+                    @click="checked = {}"
+                  >
+                    선택 해제
+                  </button>
+                  <button
+                    class="primary"
+                    :disabled="!Object.keys(checked).length"
+                    @click="run(() => execute('apply', true))"
+                  >
+                    선택 적용 {{ Object.keys(checked).length }}건
+                  </button>
+                  <button
+                    v-if="!family"
+                    :disabled="!current.collected_at"
+                    @click="run(() => execute('apply'))"
+                  >
+                    {{ inventory ? "전체 적용" : "관리스키마 반영" }}
+                  </button>
+                </template>
               </div>
               <div v-if="scope === 'H'" class="dbRow">
                 <input type="date" aria-label="시작일" v-model="from" />~<input
@@ -884,9 +1025,7 @@ async function reset() {
                 </select>
                 <select v-model="kind" aria-label="객체 유형">
                   <option value="">전체 객체</option>
-                  <option
-                    v-for="k in [...new Set(filters.map((f) => f.kind))].sort()"
-                  >
+                  <option v-for="k in types">
                     {{ k }}
                   </option>
                 </select>
@@ -938,6 +1077,24 @@ async function reset() {
                 <table>
                   <thead>
                     <tr>
+                      <th v-if="admin && scope === 'C'">
+                        <input
+                          type="checkbox"
+                          aria-label="현재 페이지 변경 전체 선택"
+                          :checked="
+                            eligible.length > 0 &&
+                            eligible.every((r) => checked[keyOf(r)])
+                          "
+                          @change="
+                            eligible.forEach((r) =>
+                              toggle(
+                                r,
+                                ($event.target as HTMLInputElement).checked,
+                              ),
+                            )
+                          "
+                        />
+                      </th>
                       <th v-if="scope === 'H'">일시 · 이력</th>
                       <th v-if="scope !== 'M'">상태</th>
                       <th>스키마</th>
@@ -952,6 +1109,20 @@ async function reset() {
                       :class="{ chosen: r === selected }"
                       @click="selected = r"
                     >
+                      <td v-if="admin && scope === 'C'">
+                        <input
+                          type="checkbox"
+                          :aria-label="r.name + ' 적용 선택'"
+                          :checked="!!checked[keyOf(r)]"
+                          :disabled="r.change === 'SAME'"
+                          @change="
+                            toggle(
+                              r,
+                              ($event.target as HTMLInputElement).checked,
+                            )
+                          "
+                        />
+                      </td>
                       <td v-if="scope === 'H'">
                         {{ date(r.event_at) }}<br />{{ actions[r.action] }} ·
                         {{ r.actor }}
@@ -1016,10 +1187,73 @@ async function reset() {
           </div>
         </div>
       </fieldset>
-    </dialog>
+    </component>
   </Teleport>
 </template>
 <style scoped>
+.dbName {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  width: 100%;
+}
+.dbLayout.inventory {
+  grid-template-columns: clamp(305px, 25vw, 390px) minmax(0, 1fr);
+  gap: 16px;
+}
+.inventory .node {
+  flex-direction: column;
+  align-items: stretch;
+  border: 1px solid #e1e8f3;
+  margin: 8px 0;
+  padding: 12px;
+  border-radius: 8px;
+}
+.inventory .node.chosen {
+  border-color: #6a95f1;
+  background: #f1f6ff;
+}
+.miniCounts {
+  display: grid;
+  grid-template-columns: 0.72fr 1fr 1fr 1fr;
+  gap: 5px;
+  text-align: right;
+  font-size: 12px;
+  color: #61748b;
+  border-top: 1px solid #dfe6f1;
+  padding-top: 7px;
+}
+.miniCounts b {
+  color: #223e65;
+  font-variant-numeric: tabular-nums;
+}
+.miniCounts span:nth-child(4n + 1) {
+  text-align: left;
+}
+.dbDesk .tabs {
+  flex-wrap: wrap;
+}
+.dbDesk .tabs button.primary {
+  background: #3366cf;
+  color: white;
+  border-radius: 5px;
+}
+.dbDesk input[type="checkbox"] {
+  height: 16px;
+  vertical-align: middle;
+}
+main > div.dbDesk {
+  background: white;
+  padding: 0 20px 15px;
+  border-radius: 10px;
+  margin-top: 14px;
+  border: 1px solid #dce4ee;
+}
+div.dbDesk {
+  width: 100%;
+  max-height: none;
+  min-height: 0;
+}
 .dbDesk {
   width: min(1450px, 96vw);
   max-height: 94vh;

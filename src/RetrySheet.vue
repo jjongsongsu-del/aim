@@ -15,6 +15,8 @@ import { useSession } from "./session";
 import { kinds, type Entry } from "./catalog";
 import type { Line, RetrySave, RetryItem } from "./sheetSelection";
 import AttributesForm from "./AttributesForm.vue";
+import TermDomain from "./TermDomain.vue";
+const attributes=ref<InstanceType<typeof AttributesForm>>();
 const props = defineProps<{
   draft?: RetrySave;
   source: Line[];
@@ -316,9 +318,9 @@ async function submit() {
             삭제 대상의 속성은 원본을 유지합니다. 삭제 사유는 신청 내용에
             작성하세요.
           </p>
-          <div class="baseFields">
+          <div class="baseFields" :class="{code:['CODE','TERM'].includes(active.targetTypeCd),term:active.targetTypeCd==='TERM'}">
             <label
-              >항목명<WordHint
+              >{{active.targetTypeCd==='CODE'?'도메인명':active.targetTypeCd==='TERM'?'용어명':'항목명'}}<WordHint
                 :enabled="
                   editable &&
                   !['SYNONYM', 'FORBIDDEN'].includes(active.targetTypeCd)
@@ -330,7 +332,9 @@ async function submit() {
                   maxlength="100"
                   :readonly="active.applyType !== 'NEW'" /></WordHint
             ></label>
-            <div class="englishField">
+            <TermDomain v-if="active.targetTypeCd==='TERM'" :items="items" :domain-id="active.detail.domainId"
+              :editable="editable&&!loading" @pick="attributes?.pickDomain()"/>
+            <div v-if="active.targetTypeCd!=='CODE'" class="englishField">
               <label
                 >영문명<input
                   v-model="active.engNm"
@@ -346,7 +350,7 @@ async function submit() {
               />
             </div>
             <label
-              >영문약어<WordHint
+              >영문약어명<WordHint
                 :options="editable && active.targetTypeCd === 'WORD' ? abbrOptions : undefined"
                 @select-abbr="active.engAbbrNm = $event"
                 :enabled="
@@ -359,7 +363,7 @@ async function submit() {
                   v-model="active.engAbbrNm"
                   maxlength="30"
                   :readonly="
-                    !editable || active.targetTypeCd==='TERM' ||
+                    !editable || ['TERM','CODE'].includes(active.targetTypeCd) ||
                     (active.applyType === 'UPDATE' &&
                       ['DOMAIN', 'CODE'].includes(active.targetTypeCd))
                   " /></WordHint
@@ -383,7 +387,7 @@ async function submit() {
             />
           </label>
           <p v-if="loading">표준사전 조회 중…</p>
-          <AttributesForm
+          <AttributesForm ref="attributes"
             v-else-if="catalogs[active.stdDivCd]"
             :form="active"
             :items="items"
@@ -516,6 +520,8 @@ async function submit() {
 .englishField button {
   white-space: nowrap;
 }
+.baseFields.term>label:first-child {grid-column:1/-1}
+.baseFields.code{grid-template-columns:1fr 1fr}
 .baseFields {
   grid-template-columns: 1fr 1.5fr 1fr auto;
   gap: 10px;

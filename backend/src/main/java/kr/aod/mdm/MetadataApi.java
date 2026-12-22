@@ -176,6 +176,7 @@ class MetadataApi {
     @Transactional
     Object generate(Principal u,@RequestBody Batch b){
         flow.require(u,"writer");
+        flow.requireDivision(u,b.div);
         check(b.rows.size()<=1000,"한 번에 1,000개 항목까지 생성하세요.");
         sql.queryForObject("SELECT code FROM tbst_division WHERE code=? FOR UPDATE",String.class,b.div);
         var ids=new HashMap<String,String>();

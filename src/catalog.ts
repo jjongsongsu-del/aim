@@ -54,6 +54,7 @@ export type Usage = {
   table_name: string;
   column_name: string;
 };
+export type CodeSource = { tableNm:string; columnNm:string; codeId:string; systemNm?:string; dbNm?:string };
 export type CodeValue = {
   value: string;
   name: string;
@@ -95,6 +96,7 @@ export function attributes(kind: Kind) {
     classifiers: [] as string[],
     sources: [] as string[],
     values: [] as CodeValue[],
+    codeSources: [] as CodeSource[],
   };
 }
 export type Detail = ReturnType<typeof attributes>;

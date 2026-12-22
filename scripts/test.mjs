@@ -53,6 +53,7 @@ try {
   p.on("dialog", (d) => d.accept());
   const button = (name) => p.getByRole("button", { name, exact: true });
   await p.goto(process.env.MDM_URL || "http://127.0.0.1:15173");
+  await button("표준 신청").click();
   await p.locator("main > .board").waitFor();
   await button("신규").click();
   await p.locator('main[aria-busy="false"]').waitFor();
@@ -72,7 +73,7 @@ try {
     });
   assert.equal(await button("중복확인").count(),0);
   await p.locator('[data-check="available"]').waitFor();
-  await button("신청 추가").click();
+  await button("신청추가(S)").click();
   await p.getByText("신청서 작성에 추가했습니다.").waitFor();
   await button("신청서 작성").click();
   assert.equal(await p.getByLabel("신청서 작성 표준구분").inputValue(),"INFO");
@@ -94,6 +95,7 @@ try {
   assert.equal((await send(root + "?keyword=" + name)).totalElements, 0);
   await send(apply, form, writer, 400);
   await p.locator(".role").click();
+  await button("결재 대기").click();
   await p.getByRole("heading", { name: "결재 대기 목록" }).waitFor();
   await p.locator(".board .items tbody tr").filter({ hasText: name }).waitFor();
   await button("신청서 결재").click();

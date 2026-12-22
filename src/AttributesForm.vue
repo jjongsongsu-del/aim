@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import CodeValueImport from "./CodeValueImport.vue";
+import { dictionary, splitTerm } from "./termSplit";
 import DataTable from "./DataTable.vue";
 import CustomSection from "./CustomSection.vue";
 import { computed, ref, watch } from "vue";
@@ -29,7 +31,7 @@ const words = computed(() =>
   props.items.filter((w) => w.targetTypeCd === "WORD"),
 );
 const byId = (id: string) => props.items.find((w) => w.wordId === id);
-const domain = computed(() => byId(d.value.domainId));
+defineExpose({ pickDomain: () => pick("도메인") });
 const info = computed(
   () =>
     props.form.wordNm +
@@ -41,6 +43,101 @@ const info = computed(
 const recommended = computed(() =>
   d.value.parts.map((id) => byId(id)?.engAbbrNm).join("_"),
 );
+const codeWords = computed(() =>
+  dictionary(
+    isCode.value && props.editable ? props.items : [],
+    props.form.stdDivCd,
+  ),
+);
+const codeNew = computed(
+  () => isCode.value && props.editable && props.form.applyType === "NEW",
+);
+watch(
+  [() => props.form, () => props.form.wordNm, codeWords, codeNew],
+  ([form, name, index, enabled], prev) => {
+    if (!enabled) return;
+    const text = name.trim();
+    const current = form.detail.parts.map(byId);
+    if (
+      current.length &&
+      current.every((w) => w && w.stdDivCd === form.stdDivCd) &&
+      current.map((w) => w!.wordNm).join("") === text
+    )
+      return;
+    if (
+      form !== prev?.[0] &&
+      current.length &&
+      !props.items.some((w) => w.stdDivCd === form.stdDivCd)
+    )
+      return;
+    const best =
+      text && text.length <= 100 ? splitTerm(text, index)[0] : undefined;
+    form.detail.parts = best?.map((p) => p.wordId!) ?? [];
+    form.engAbbrNm = best?.map((p) => p.engAbbrNm).join("_") ?? "";
+  },
+  { immediate: true },
+);
+watch(
+  [recommended, codeNew, () => d.value.parts],
+  () => {
+    if (codeNew.value && selectedParts.value.every(Boolean))
+      props.form.engAbbrNm = recommended.value;
+  },
+  { deep: true },
+);
+const canCompose = computed(
+  () => props.editable && !isTerm.value && (!isCode.value || codeNew.value),
+);
+const sourceIndex = ref(0);
+function addSource() {
+  d.value.codeSources.push({ tableNm: "", columnNm: "", codeId: "" });
+  emit("changed");
+}
+watch(
+  [() => props.form, () => props.editable],
+  () => {
+    const detail = d.value;
+    if (
+      !isCode.value ||
+      detail.category !== "INDIVIDUAL" ||
+      detail.codeSources?.length
+    )
+      return;
+    detail.codeSources ??= [];
+    if (detail.tableNm)
+      detail.codeSources.push({
+        tableNm: detail.tableNm,
+        columnNm: "",
+        codeId: "",
+        systemNm: detail.systemNm,
+        dbNm: detail.dbNm,
+      });
+  },
+  { immediate: true },
+);
+function changeCategory(event: Event) {
+  const el = event.target as HTMLSelectElement,
+    detail = d.value;
+  if (
+    (detail.values.length ||
+      detail.sources.length ||
+      detail.codeSources?.some((r) => r.tableNm || r.columnNm || r.codeId)) &&
+    !confirm(
+      "코드구분을 바꾸면 기존 유효값 또는 코드 연결 정보가 지워집니다. 변경하시겠습니까?",
+    )
+  ) {
+    el.value = detail.category;
+    return;
+  }
+  detail.category = el.value;
+  detail.sources = [];
+  detail.values = [];
+  detail.systemNm = detail.dbNm = detail.tableNm = "";
+  detail.codeSources = [];
+  detail.codeType = el.value === "COMMON" ? "SINGLE" : "";
+  if (el.value === "INDIVIDUAL") addSource();
+  emit("changed");
+}
 const flags = ["personal", "encrypt", "visible", "mask"] as const;
 const captions = {
   personal: "개인신용정보",
@@ -227,6 +324,16 @@ function useParts(group: Entry[]) {
 }
 async function split() {
   try {
+    if (isCode.value) {
+      const name = props.form.wordNm.trim();
+      if (!name || name.length > 100)
+        throw Error("도메인명을 1~100자로 입력하세요.");
+      candidates.value = splitTerm(name, codeWords.value) as Entry[][];
+      note.value = "선택한 단어 순서대로 영문약어명이 입력됩니다.";
+      purpose.value = "단어 조합";
+      dialog.value?.showModal();
+      return;
+    }
     if (words.value.some((w) => w.statusCd === "TEMP")) {
       const name = props.form.wordNm;
       const paths: Entry[][][] = Array.from(
@@ -317,11 +424,25 @@ const links = computed(() =>
 </script>
 <template>
   <div class="extra">
-    <CustomSection :schema="session.schemas[kind]" :values="d.custom" :editable="editable" @changed="emit('changed')"/>
-    <CustomSection v-if="d.autoTerm&&form.applyType==='NEW'&&(kind==='DOMAIN'||kind==='CODE')"
-      title="자동 등록 용어의 사용자정의속성" :schema="session.schemas.TERM" :values="d.autoTermCustom"
-      :editable="editable" @changed="emit('changed')"/>
-    <template v-if="kind === 'WORD'">
+    <CustomSection
+      :schema="session.schemas[kind]"
+      :values="d.custom"
+      :editable="editable"
+      @changed="emit('changed')"
+    />
+    <CustomSection
+      v-if="
+        d.autoTerm &&
+        form.applyType === 'NEW' &&
+        (kind === 'DOMAIN' || kind === 'CODE')
+      "
+      title="자동 등록 용어의 사용자정의속성"
+      :schema="session.schemas.TERM"
+      :values="d.autoTermCustom"
+      :editable="editable"
+      @changed="emit('changed')"
+    />
+    <div v-if="kind === 'WORD'" class="wordLinks">
       <div
         class="line"
         v-for="k in ['FORBIDDEN', 'SYNONYM'] as const"
@@ -334,7 +455,7 @@ const links = computed(() =>
             .join(", ") || "–"
         }}</span>
       </div>
-    </template>
+    </div>
     <div v-else-if="alias" class="line">
       <label>대응 표준단어 <i>*</i></label
       ><input
@@ -346,9 +467,8 @@ const links = computed(() =>
     <template v-else>
       <div class="subtitle">
         구성 단어
-        <template v-if="editable && !isTerm"
-          ><button @click="split" :disabled="!form.wordNm">
-            자동분할</button
+        <template v-if="canCompose"
+          ><button @click="split" :disabled="!form.wordNm">자동분할</button
           ><button @click="pick('구성 단어')">단어 추가</button></template
         >
       </div>
@@ -356,7 +476,7 @@ const links = computed(() =>
         <span v-for="(id, i) in d.parts"
           >{{ byId(id)?.wordNm || "만료" }} · {{ byId(id)?.engAbbrNm
           }}<button
-            v-if="editable"
+            v-if="canCompose"
             @click="
               d.parts.splice(i, 1);
               emit('changed');
@@ -365,7 +485,10 @@ const links = computed(() =>
           >
             ×
           </button></span
-        ><small v-if="!d.parts.length">연결한 단어가 없습니다.</small>
+        ><small v-if="codeNew && form.wordNm && !d.parts.length"
+          >단어사전에서 조합을 찾지 못했습니다. 구성 단어를 확인하세요.</small
+        >
+        <small v-else-if="!d.parts.length">연결한 단어가 없습니다.</small>
       </div>
       <DataTable
         v-if="d.parts.length"
@@ -381,7 +504,7 @@ const links = computed(() =>
           ])
         "
       />
-      <div class="line" v-if="editable && !isTerm && d.parts.length">
+      <div class="line" v-if="editable && !isTerm && !isCode && d.parts.length">
         <label>추천 영문약어</label><strong>{{ recommended }}</strong
         ><button
           v-if="isTerm || form.applyType === 'NEW'"
@@ -393,35 +516,7 @@ const links = computed(() =>
           적용
         </button>
       </div>
-      <template v-if="isTerm">
-        <div class="line">
-          <label>도메인 <i>*</i></label
-          ><input
-            readonly
-            :value="domain?.detail.infoType || (d.domainId ? '만료' : '')"
-          /><button
-            v-if="editable"
-            :aria-invalid="!!errors.domainId"
-            @click="pick('도메인')"
-          >
-            도메인 검색
-          </button>
-        </div>
-        <div class="line" v-if="domain">
-          <label>데이터타입</label>{{ domain.detail.dataType }} ({{
-            domain.detail.length
-          }}{{ domain.detail.scale ? ", " + domain.detail.scale : "" }})
-          {{
-            domain.detail.restrictClass
-              ? " · 허용 분류어 " +
-                domain.detail.classifiers
-                  .map((id) => byId(id)?.wordNm)
-                  .join(", ")
-              : ""
-          }}
-        </div>
-      </template>
-      <template v-else>
+      <template v-if="!isTerm">
         <fieldset :disabled="!editable" class="attrs">
           <label
             >도메인그룹 *<select
@@ -433,6 +528,8 @@ const links = computed(() =>
             </select></label
           >
           <label>인포타입명<input readonly :value="info" /></label>
+        </fieldset>
+        <fieldset :disabled="!editable" class="attrs triples">
           <label
             >데이터타입 *<select v-model="d.dataType" @change="d.scale = 0">
               <option v-for="(_, k) in dataTypes">{{ k }}</option>
@@ -454,10 +551,12 @@ const links = computed(() =>
               :aria-invalid="!!errors.scale"
           /></label>
           <label>단위<input v-model="d.unit" /></label>
-          <label>저장형식<input v-model="d.storage" /></label
-          ><label>표현형식<input v-model="d.display" /></label>
-          <label>최소값<input v-model="d.minimum" /></label
-          ><label>최대값<input v-model="d.maximum" /></label>
+          <label>최소값<input v-model="d.minimum" /></label>
+          <label>최대값<input v-model="d.maximum" /></label>
+        </fieldset>
+        <fieldset :disabled="!editable" class="attrs">
+          <label>저장형식<input v-model="d.storage" /></label>
+          <label>표현형식<input v-model="d.display" /></label>
         </fieldset>
         <div class="flags">
           <label
@@ -543,7 +642,7 @@ const links = computed(() =>
         <div class="subtitle">코드 정의</div>
         <fieldset class="attrs" :disabled="!editable">
           <label
-            >코드구분<select v-model="d.category">
+            >코드구분<select :value="d.category" @change="changeCategory">
               <option value="COMMON">공통코드</option>
               <option value="INDIVIDUAL">개별코드</option>
             </select></label
@@ -553,18 +652,64 @@ const links = computed(() =>
               <option v-for="(v, k) in codeTypes" :value="k">{{ v }}</option>
             </select></label
           >
-          <template v-else
-            ><label>시스템<input v-model="d.systemNm" /></label
-            ><label>데이터베이스<input v-model="d.dbNm" /></label
-            ><label>테이블<input v-model="d.tableNm" /></label
-            ><button v-if="editable" @click="pick('테이블')">
-              시스템·DB·테이블 검색
-            </button></template
-          >
         </fieldset>
-        <template v-if="d.category === 'COMMON'">
+        <template v-if="d.category === 'INDIVIDUAL'">
+          <div class="subtitle">
+            개별코드 연결 {{ d.codeSources?.length || 0 }}건
+            <button v-if="editable" @click="addSource">연결 추가</button>
+          </div>
+          <fieldset
+            v-for="(link, i) in d.codeSources"
+            class="valueRow"
+            :disabled="!editable"
+          >
+            <div class="attrs">
+              <label
+                >코드테이블 *<input
+                  v-model.trim="link.tableNm"
+                  maxlength="128"
+                  @input="link.systemNm = link.dbNm = ''"
+              /></label>
+              <label
+                >코드컬럼 *<input v-model.trim="link.columnNm" maxlength="128"
+              /></label>
+              <label
+                >코드ID *<input v-model.trim="link.codeId" maxlength="128"
+              /></label>
+            </div>
+            <div class="sourceActions">
+              <span v-if="link.systemNm || link.dbNm"
+                >{{ link.systemNm }} · {{ link.dbNm }}</span
+              >
+              <button
+                v-if="editable"
+                @click="
+                  sourceIndex = i;
+                  pick('테이블');
+                "
+              >
+                테이블 검색
+              </button>
+              <button
+                v-if="editable"
+                class="end"
+                @click="
+                  d.codeSources.splice(i, 1);
+                  emit('changed');
+                "
+              >
+                행 삭제
+              </button>
+            </div>
+          </fieldset>
+        </template>
+        <template v-else-if="d.category === 'COMMON'">
           <DataTable
-            v-if="codeRows.length"
+            v-if="
+              (!editable ||
+                ['MERGE', 'REFERENCE', 'TREE'].includes(d.codeType)) &&
+              codeRows.length
+            "
             title="유효값 목록"
             :columns="[
               '코드 경로',
@@ -605,7 +750,8 @@ const links = computed(() =>
           </template>
           <template v-else>
             <div class="subtitle">
-              도메인 유효값 {{ d.values.length }}건<button
+              {{ editable ? "유효값 목록" : "유효값 상세" }}
+              {{ d.values.length }}건<button
                 v-if="editable"
                 @click="
                   addValue();
@@ -615,6 +761,12 @@ const links = computed(() =>
                 행 추가
               </button>
             </div>
+            <CodeValueImport
+              v-if="editable"
+              :key="form.reqId"
+              :detail="d"
+              @changed="emit('changed')"
+            />
             <fieldset
               class="valueRow"
               v-for="(v, i) in d.values"
@@ -659,9 +811,10 @@ const links = computed(() =>
           @pick="
             (i) => {
               const row = sourceList[i];
-              d.systemNm = row.system_nm;
-              d.dbNm = row.db_nm;
-              d.tableNm = row.table_nm;
+              const link = d.codeSources[sourceIndex];
+              link.systemNm = row.system_nm;
+              link.dbNm = row.db_nm;
+              link.tableNm = row.table_nm;
               emit('changed');
               dialog?.close();
             }
@@ -704,3 +857,28 @@ const links = computed(() =>
     </dialog>
   </div>
 </template>
+<style scoped>
+.wordLinks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.wordLinks .line {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+}
+.wordLinks span {
+  font-size: 13px;
+  line-height: 1.6;
+}
+.attrs.triples {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.sourceActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+</style>

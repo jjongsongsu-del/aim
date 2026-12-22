@@ -82,7 +82,10 @@ const labels: Record<string, string> = {
   maximum: "최대값",
   systemNm: "시스템",
   dbNm: "데이터베이스",
-  tableNm: "테이블",
+  tableNm: "코드테이블",
+  columnNm: "코드컬럼",
+  codeId: "코드ID",
+  codeSources: "개별코드 연결",
   restrictClass: "분류어 제한",
 
   autoTerm: "용어 자동등록",
@@ -145,7 +148,7 @@ const diffs = computed(() => {
       JSON.stringify(before) === JSON.stringify(after) && oldValue === newValue;
     if (source.value && same && !allFields.value) continue;
     if (
-      (field === "values" || field === "usages") &&
+      (field === "values" || field === "usages" || field==="codeSources") &&
       Array.isArray(before) &&
       Array.isArray(after)
     ) {

@@ -121,6 +121,7 @@ class SheetApi {
     Object readForm(Principal u,@PathVariable UUID draft){
         flow.require(u,"writer");
         var header=draftHeader(u,draft);
+        requireDraftScope(u,draft,false);
         var ids=sql.queryForList("SELECT unnest(ids)::text FROM mdm_sheet_draft WHERE draft=? AND applicant=?",String.class,draft,u.getName());
         var selected=new HashSet<>(ids);
         var items=db.drafts(u.getName()).stream().filter(w->selected.contains(w.reqId())).toList();
@@ -136,6 +137,9 @@ class SheetApi {
         if(!filter.isEmpty())Catalog.namespace(filter);
         UUID draft=in.draft==null?UUID.randomUUID():in.draft,revision=UUID.randomUUID();
         String ids=in.ids.stream().map(UUID::toString).collect(java.util.stream.Collectors.joining(","));
+        if(!ids.isEmpty()&&sql.queryForObject("SELECT EXISTS(SELECT FROM tbed_word_request WHERE req_id=ANY(string_to_array(?,',')::uuid[]) AND NOT mdm_allowed(?,'STANDARD_REQUEST',std_div_cd))",Boolean.class,ids,u.getName()))
+            throw new Invalid(403,"AUTH0002","신청 권한이 없는 표준구분이 포함되어 있습니다.");
+        if(in.draft!=null)requireDraftScope(u,in.draft,false);
         if(in.draft==null){
             check(in.revision==null,"신청서 버전을 확인하세요.");
             sql.update("""
@@ -156,9 +160,17 @@ class SheetApi {
     @PostMapping("/forms/{draft}/delete")
     @Transactional
     Object deleteForm(Principal u,@PathVariable UUID draft,@RequestBody DeleteDraft input){
+        requireDraftScope(u,draft,false);
         flow.require(u,"writer");
         requireDraft(sql.update("DELETE FROM mdm_sheet_draft WHERE draft=? AND applicant=? AND revision=?",draft,u.getName(),input.revision)==1);
         return ok(true);
+    }
+    private static final String FORM_SCOPE=" NOT EXISTS(SELECT FROM tbed_word_request r WHERE r.req_id=ANY(d.ids) AND NOT mdm_allowed(d.applicant,'STANDARD_REQUEST',r.std_div_cd)) ";
+    private static final String RETRY_SCOPE=" NOT EXISTS(SELECT FROM jsonb_array_elements(r.payload::jsonb->'items') x JOIN tbed_word_request w ON w.req_id=(x->>'origin')::uuid WHERE NOT mdm_allowed(r.owner_id,'STANDARD_REQUEST',w.std_div_cd)) ";
+    private void requireDraftScope(Principal u,Object id,boolean retry){
+        String query=retry?"SELECT FROM mdm_retry_draft r WHERE owner_id=? AND id=? AND NOT "+RETRY_SCOPE:
+            "SELECT FROM mdm_sheet_draft d WHERE applicant=? AND draft=? AND NOT "+FORM_SCOPE;
+        if(!sql.queryForList(query,u.getName(),id).isEmpty())throw new Invalid(403,"AUTH0002","초안에 신청 권한이 없는 항목이 포함되어 있습니다.");
     }
     record Discard(java.time.Instant applyDtm){}
     @PostMapping("/drafts/{id}/delete")
@@ -167,6 +179,7 @@ class SheetApi {
         flow.require(u,"writer");
         String owner=u.getName();
         var w=found(db.lock(id.toString()));
+        flow.requireDivision(u,w.stdDivCd());
         fresh(owner.equals(w.applicant()) && "TEMP".equals(w.statusCd()) && w.applyDtm().equals(input.applyDtm));
         if(w.applyType().equals("NEW"))for(var other:db.drafts(owner))
             if(!other.reqId().equals(w.reqId()) && refs(other).contains(w.wordId()))
@@ -213,6 +226,7 @@ class SheetApi {
     Object retry(Principal u,@PathVariable UUID id){
         flow.require(u,"writer");
         Word w=found(db.lock(id.toString()));
+        flow.requireDivision(u,w.stdDivCd());
         fresh(w.applicant().equals(u.getName())&&Set.of("REJECTED","WITHDRAWN").contains(w.statusCd()));
         return ok(contract.row(copyForRetry(w)));
     }
@@ -276,12 +290,14 @@ class SheetApi {
     private Word rejected(Principal u,UUID origin){
         Word original=found(db.lock(origin.toString()));
         fresh(original.applicant().equals(u.getName())&&original.statusCd().equals("REJECTED"));
+        flow.requireDivision(u,original.stdDivCd());
         return original;
     }
     @PostMapping("/retry-draft/{key}/delete")
     @Transactional
     Object deleteRetryDraft(Principal u,@PathVariable String key,@RequestBody DeleteDraft input){
         flow.require(u,"writer");
+        requireDraftScope(u,key,true);
         requireDraft(sql.update("DELETE FROM mdm_retry_draft WHERE id=? AND owner_id=? AND revision=?",
             key,u.getName(),input.revision)==1);
         return ok(true);
@@ -427,8 +443,8 @@ class SheetApi {
             if(!review)result.addAll(sql.queryForList("""
                 SELECT draft,revision,title,applicant,created,
                 (SELECT string_agg(DISTINCT w.std_div_cd,',') FROM tbed_word_request w WHERE w.req_id=ANY(d.ids)) divisions,cardinality(ids) total,0 approved,0 withdrawn,0 waiting,0 rejected
-                FROM mdm_sheet_draft d WHERE applicant=? ORDER BY created DESC
-                """,u.getName()));
+                FROM mdm_sheet_draft d WHERE applicant=? AND
+                """+FORM_SCOPE+" ORDER BY created DESC",u.getName()));
             if(!review)result.addAll(sql.queryForList("""
                 SELECT id AS draft,revision,true AS resubmission,owner_id AS applicant,saved_at AS created,
                     (SELECT string_agg(DISTINCT w.std_div_cd,',') FROM jsonb_array_elements(payload::jsonb->'items') x
@@ -437,8 +453,8 @@ class SheetApi {
                     CASE WHEN id LIKE 'R:%' THEN substr(id,3) END AS legacy,
                     payload::jsonb->>'title' AS title,jsonb_array_length(payload::jsonb->'items') AS total,
                     0 approved,0 withdrawn,0 waiting,0 rejected
-                FROM mdm_retry_draft WHERE owner_id=?
-                """,u.getName()));
+                FROM mdm_retry_draft r WHERE owner_id=? AND
+                """+RETRY_SCOPE,u.getName()));
             String scope=review?"EXISTS(SELECT 1 FROM tbst_turn t WHERE t.req_id=w.req_id AND t.owner_id=?)":"w.applicant=?";
             result.addAll(sql.queryForList("""
                 SELECT w.std_div_cd divisions,w.req_id::text legacy,w.word_nm title,w.applicant,w.apply_dtm created,1 total,
@@ -693,6 +709,7 @@ class SheetApi {
         check(!title.isEmpty()&&title.length()<=120&&note.length()<=2000,"신청서 제목과 내용을 확인하세요.");
         var words=new HashSet<String>();
         for(var w:rows)check(words.add(w.wordId()),w.wordNm()+"에 대한 작업은 한 건만 선택하세요.");
+        rows.stream().map(Word::stdDivCd).distinct().forEach(div->flow.requireDivision(u,div));
         serialize(rows);
         var catalogs=new HashMap<String,Catalog>();
         for(var w:rows){

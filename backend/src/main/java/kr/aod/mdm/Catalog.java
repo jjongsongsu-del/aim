@@ -35,8 +35,8 @@ class Catalog {
     void validate(Word w,boolean finalCheck){
         String kind=w.targetTypeCd(),name=w.wordNm(),abbr=w.engAbbrNm();
         var d=w.detail();
-        check(d.parts!=null&&d.classifiers!=null&&d.sources!=null&&d.values!=null,"목록 입력값을 확인하세요.");
-        check(d.values.size()<=5000&&d.parts.size()<=100&&d.sources.size()<=100,"입력 목록의 허용 크기를 초과했습니다.");
+        check(d.parts!=null&&d.classifiers!=null&&d.sources!=null&&d.values!=null&&d.codeSources!=null,"목록 입력값을 확인하세요.");
+        check(d.values.size()<=5000&&d.codeSources.size()<=5000&&d.parts.size()<=100&&d.sources.size()<=100,"입력 목록의 허용 크기를 초과했습니다.");
         check(!name.isBlank()&&name.length()<=100&&(!abbr.isBlank()||Set.of("DOMAIN","CODE").contains(kind)&&d.parts.isEmpty())&&abbr.length()<=30,"항목명과 영문약어(30자 이내)는 필수입니다.");
         check(w.engNm().length()<=160&&w.wordDesc().length()<=2000,"영문명은 160자, 설명은 2,000자 이내입니다.");
         if(!kind.equals("SYNONYM"))check(!w.wordDesc().isBlank(),"설명을 입력하세요.");
@@ -96,9 +96,22 @@ class Catalog {
     void validateCode(Word w,boolean finalCheck){
         var d=w.detail();
         if("INDIVIDUAL".equals(d.category)){
-            check(!trim(d.systemNm).isEmpty()&&!trim(d.dbNm).isEmpty()&&!trim(d.tableNm).isEmpty(),"시스템, 데이터베이스, 테이블이 필요합니다.");
+            check(d.values.isEmpty()&&d.sources.isEmpty(),"개별코드에는 유효값이나 참조코드를 등록할 수 없습니다.");
+            if(!finalCheck)return;
+            check(!d.codeSources.isEmpty(),"코드테이블, 코드컬럼, 코드ID를 한 행 이상 입력하세요.");
+            var keys=new HashSet<List<String>>();
+            int i=0;
+            for(var source:d.codeSources){
+                String label="개별코드 "+(++i)+"행 · ";
+                check(source!=null,label+"연결 정보를 확인하세요.");
+                var key=List.of(trim(source.tableNm()),trim(source.columnNm()),trim(source.codeId()));
+                check(key.stream().noneMatch(String::isBlank),label+"코드테이블, 코드컬럼, 코드ID는 모두 필수입니다.");
+                check(key.stream().allMatch(s->s.length()<=128),label+"각 항목은 128자 이내로 입력하세요.");
+                check(keys.add(key),label+"동일한 코드테이블·코드컬럼·코드ID 조합이 있습니다.");
+            }
             return;
         }
+        check(d.codeSources.isEmpty(),"공통코드에는 개별코드 연결 정보를 등록할 수 없습니다.");
         check("COMMON".equals(d.category)&&Set.of("SINGLE","TREE","REFERENCE","MERGE").contains(trim(d.codeType)),"코드구분과 유형을 확인하세요.");
         if(!finalCheck)return;
         entries.put(w.wordId(),w);

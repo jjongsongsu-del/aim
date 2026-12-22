@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import CustomSection from "./CustomSection.vue";
+import StageButton from "./StageButton.vue";
+import EntryFields from "./EntryFields.vue";
+import { entryErrors } from "./entryValidation";
+import { warnings } from "./catalog";
 import { computed, ref, watch } from "vue";
 import { ChevronDown, Plus, Star } from "lucide-vue-next";
 import { attributes, type Entry, type Row } from "./catalog";
 import { useSession } from "./session";
 import { dictionary, splitTerm, type Part } from "./termSplit";
-import GenerateAbbr from "./GenerateAbbr.vue";
-import WordHint from "./WordHint.vue";
+
 const props = defineProps<{ form: Row; items: Entry[]; retry?: boolean }>();
 const emit = defineEmits<{ added: [word: Entry]; changed: [] }>();
 const session = useSession();
@@ -34,7 +36,9 @@ const editor = ref<HTMLDialogElement>(),
   draft = ref<Row>(),
   saving = ref(false),
   problem = ref(""),
-  choices = ref<string[]>([]);
+  fields = ref<InstanceType<typeof EntryFields>>(),
+  original = ref(""),
+  errors = ref<Record<string, string>>({});
 let revision = 0;
 watch(
   () => [props.form, props.form.wordNm, props.form.stdDivCd],
@@ -136,7 +140,8 @@ function pickMeaning(index: number, id: string) {
 }
 function edit(w: Part) {
   problem.value = "";
-  choices.value = [];
+  original.value = w.wordNm;
+  errors.value = {};
   draft.value = {
     wordNm: w.wordNm,
     engNm: w.engNm
@@ -155,22 +160,42 @@ function edit(w: Part) {
   };
   editor.value?.showModal();
 }
-async function add() {
-  if (!draft.value || saving.value) return;
+async function add(stage: boolean) {
+  if (!draft.value || saving.value || (stage && !fields.value?.available))
+    return;
+  errors.value = entryErrors(draft.value, stage, props.items);
+  if (draft.value.wordNm.trim() !== original.value)
+    errors.value.wordNm =
+      "분할한 단어명 ‘" + original.value + "’과 일치해야 합니다.";
+  problem.value = Object.values(errors.value).join(" ");
+  if (problem.value) return;
+  const notes = warnings(draft.value, props.items);
+  if (
+    stage &&
+    notes.length &&
+    !confirm(notes.join("\n") + "\n신청서에 추가하시겠습니까?")
+  )
+    return;
   saving.value = true;
   problem.value = "";
   try {
-    const saved: Entry = await session.call("sheets/add/words", {
-      ...draft.value,
-      statusCd: "APPLIED",
-    });
+    const saved: Entry = await session.call(
+      stage ? "sheets/add/words" : "standard/words/apply",
+      {
+        ...draft.value,
+        statusCd: stage ? "APPLIED" : "TEMP",
+      },
+    );
     emit("added", saved);
     paths.value = paths.value.map((path) =>
       path.map((p) => (p.wordNm === saved.wordNm && !p.wordId ? saved : p)),
     );
     choose(selected.value);
     notice.value =
-      saved.wordNm + " 단어를 신청서에 담았습니다. 용어와 함께 제출하세요.";
+      saved.wordNm +
+      (stage
+        ? " 단어를 신청서에 담았습니다. 용어와 함께 제출하세요."
+        : " 단어를 임시저장했습니다. 제출 전에 단어도 신청서에 추가하세요.");
     editor.value?.close();
   } catch (e) {
     problem.value = (e as Error).message;
@@ -221,8 +246,8 @@ async function add() {
                 unknown: !w.wordId,
                 domain: j === active.length - 1 && w.classYn === 'Y',
               }"
-              :title="w.wordDesc"
-              >{{ w.wordNm }}<b>{{ w.engAbbrNm || "미등록" }}</b></span
+              :title="[w.engNm, w.wordDesc].filter(Boolean).join(' · ')"
+              >{{ w.wordNm }}<b>({{ w.engAbbrNm || "미등록" }})</b></span
             >
           </template> </span
         ><ChevronDown />
@@ -248,13 +273,10 @@ async function add() {
                   unknown: !w.wordId,
                   domain: j === path.length - 1 && w.classYn === 'Y',
                 }"
-                :title="w.wordDesc"
-                >{{ w.wordNm }}<b>{{ w.engAbbrNm || "미등록" }}</b></span
+                :title="[w.engNm, w.wordDesc].filter(Boolean).join(' · ')"
+                >{{ w.wordNm }}<b>({{ w.engAbbrNm || "미등록" }})</b></span
               >
             </template>
-            <small>{{
-              path.map((w) => w.engNm || "미등록").join(" + ")
-            }}</small>
           </span>
         </button>
       </div>
@@ -297,41 +319,52 @@ async function add() {
     <dialog
       ref="editor"
       class="newWord"
+      @input.stop
+      @change.stop
+      @close="draft = undefined"
       @cancel="saving && $event.preventDefault()"
     >
       <template v-if="draft">
-        <h2>미등록 단어 신규 신청</h2>
-        <fieldset :disabled="saving">
-          <label>단어명<input readonly :value="draft.wordNm" /></label>
-          <label>영문명<input v-model="draft.engNm" maxlength="160" /></label>
-          <GenerateAbbr
-            :row="draft"
-            @generated="draft.engAbbrNm = $event"
-            @choices="choices = $event"
+        <div class="bar">
+          <h2>미등록 단어 신규 신청</h2>
+          <button class="end" :disabled="saving" @click="editor?.close()">
+            닫기
+          </button>
+        </div>
+        <fieldset
+          :disabled="saving"
+          @input="
+            errors = {};
+            problem = '';
+          "
+        >
+          <div class="meta">
+            <label
+              >표준구분<input
+                disabled
+                :value="session.divisions[draft.stdDivCd]"
+            /></label>
+            <label>표준대상<input disabled value="단어" /></label>
+            <label>신청유형<input disabled value="신규" /></label>
+          </div>
+          <EntryFields
+            ref="fields"
+            prefix="missing-"
+            :form="draft"
+            :items="items"
+            :errors="errors"
+            editable
             @error="problem = $event"
           />
-          <label
-            >영문약어명<WordHint
-              :enabled="true"
-              :row="draft"
-              field="engAbbrNm"
-              :options="choices"
-              @select-abbr="draft.engAbbrNm = $event"
-              ><input v-model="draft.engAbbrNm" maxlength="30" /></WordHint
-          ></label>
-          <label
-            >분류어 여부<select v-model="draft.classYn">
-              <option value="Y">예</option>
-              <option value="N">아니요</option>
-            </select></label
-          >
-          <label
-            >설명<textarea v-model="draft.wordDesc" maxlength="2000" />
-          </label>
-          <CustomSection :schema="session.schemas.WORD" :values="draft.detail.custom" editable/>
           <p v-if="problem" role="alert">{{ problem }}</p>
-          <button @click="editor?.close()">취소</button>
-          <button class="primary" @click="add">신청 추가</button>
+          <div class="review">
+            <button class="end" @click="editor?.close()">취소</button>
+            <button @click="add(false)">임시저장</button>
+            <StageButton
+              :disabled="saving || !fields?.available"
+              @click="add(true)"
+            />
+          </div>
         </fieldset>
       </template>
     </dialog>
@@ -358,7 +391,10 @@ async function add() {
   margin: 8px 0;
 }
 .summary em {
-  color: #06705b;
+  color: white;
+  background: #007260;
+  border-radius: 4px;
+  padding: 2px 5px;
   font-style: normal;
 }
 .termSplit strong,
@@ -382,7 +418,7 @@ async function add() {
 }
 .piece {
   display: inline-flex;
-  flex-direction: column;
+  gap: 4px;
   align-items: center;
   padding: 3px 9px;
   background: #edf3fe;
@@ -391,8 +427,8 @@ async function add() {
   max-width: 100%;
 }
 .piece.domain {
-  background: #d5f5e9;
-  color: #00654d;
+  background: #007260;
+  color: #fff;
 }
 .piece.unknown {
   background: #ffedcd;
@@ -425,8 +461,8 @@ async function add() {
   font-size: 12px;
   color: #5c7086;
 }
-.pieces small {
-  flex-basis: 100%;
+.piece b {
+  font-size: 12px;
 }
 .summary b {
   white-space: nowrap;
@@ -438,19 +474,20 @@ async function add() {
   color: #b22a21;
   margin: 6px 0;
 }
-.newWord label {
-  display: grid;
-  gap: 5px;
-  margin: 10px 0;
+.newWord {
+  width: min(720px, 94vw);
+  max-height: 90vh;
+  padding-bottom: 0;
 }
 .newWord fieldset {
   border: 0;
   padding: 0;
+  min-width: 0;
+  margin: 0;
 }
-.newWord textarea {
-  height: 85px;
-}
-.newWord button {
-  margin-right: 6px;
+.newWord .review {
+  display: flex;
+  gap: 8px;
+  z-index: 2;
 }
 </style>

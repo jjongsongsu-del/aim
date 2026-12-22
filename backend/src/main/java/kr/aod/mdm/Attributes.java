@@ -13,6 +13,8 @@ public class Attributes {
     public int length,scale;
     public boolean synonym,restrictClass,autoTerm,personal,encrypt,visible,mask;
     public List<String> parts=new ArrayList<>(), classifiers=new ArrayList<>(), sources=new ArrayList<>();
+    public record CodeSource(String tableNm,String columnNm,String codeId,String systemNm,String dbNm){}
+    public List<CodeSource> codeSources=new ArrayList<>();
     public List<Value> values=new ArrayList<>();
     public List<Usage> usages=new ArrayList<>();
     public Map<String,String> custom=new LinkedHashMap<>();

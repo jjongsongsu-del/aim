@@ -29,6 +29,7 @@ export async function testTermSplit(send, admin, url, db) {
   const click = (name) => p.getByRole("button", { name, exact: true }).click();
   try {
     await p.goto(new URL("/", url).href);
+    await click("표준 신청");
     await click("신규");
     await p.locator('[aria-label="표준대상"]').selectOption("TERM");
     const name = p.locator("#wordNm"),
@@ -39,6 +40,10 @@ export async function testTermSplit(send, admin, url, db) {
     await p.locator(".trigger .domain").waitFor();
     assert.match(await p.locator(".trigger .domain").innerText(), /기록순번/);
     assert.equal(await abbr.inputValue(), "CALL_RSQN");
+    assert.match(await p.locator(".trigger .domain").innerText(),/기록순번\s*\(RSQN\)/);
+    const domain=await p.locator(".termDomain input").boundingBox();
+    assert.ok(domain.y>(await name.boundingBox()).y && domain.y<(await eng.boundingBox()).y);
+    assert.equal((await eng.boundingBox()).y,(await abbr.boundingBox()).y);
     assert.equal(await eng.inputValue(), "Call Record Sequence");
     for (const el of [abbr, eng])
       assert.ok(await el.evaluate((e) => e.readOnly));
@@ -67,11 +72,13 @@ export async function testTermSplit(send, admin, url, db) {
     await click("신규 단어 신청");
     const dialog = p.locator("dialog.newWord");
     assert.equal(
-      await dialog.getByLabel("영문명", { exact: true }).inputValue(),
+      await dialog.locator("#missing-engNm").inputValue(),
       "Spaceship",
     );
-    await dialog.locator(".wordInput input").fill("SPSH");
-    await dialog.getByRole("button", { name: "신청 추가" }).click();
+    await dialog.locator("#missing-engAbbrNm").fill("SPSH");
+    await dialog.locator('[data-check="available"]').waitFor();
+    await dialog.getByRole("button", { name: "신청추가(S)" }).waitFor();
+    await p.keyboard.press("Control+s");
     await dialog.waitFor({ state: "hidden" });
     assert.equal(await name.inputValue(), "우주선순번");
     assert.equal(await abbr.inputValue(), "SPSH_SQNC");

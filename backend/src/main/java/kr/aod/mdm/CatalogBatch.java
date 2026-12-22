@@ -39,6 +39,11 @@ final class CatalogBatch {
                 extra.put("시스템",d.systemNm);
                 extra.put("데이터베이스",d.dbNm);
                 extra.put("테이블",d.tableNm);
+                if(!d.codeSources.isEmpty()){
+                    extra.put("테이블",d.codeSources.stream().map(Attributes.CodeSource::tableNm).collect(Collectors.joining("|")));
+                    extra.put("코드컬럼",d.codeSources.stream().map(Attributes.CodeSource::columnNm).collect(Collectors.joining("|")));
+                    extra.put("코드ID",d.codeSources.stream().map(Attributes.CodeSource::codeId).collect(Collectors.joining("|")));
+                }
             }
             result.add(new Candidate(w.wordId(),w.reqId(),name,w.engNm(),w.engAbbrNm(),w.classYn(),w.wordDesc(),extra,d.custom));
         }
@@ -131,10 +136,24 @@ final class CatalogBatch {
         if(d.category.equals("INDIVIDUAL")){
             d.systemNm=get(x,"시스템",d.systemNm);
             d.dbNm=get(x,"데이터베이스",d.dbNm);
-            d.tableNm=get(x,"테이블",d.tableNm);
+            String tables=get(x,"테이블",d.tableNm);
+            if(!tables.isEmpty()||!trim(x.get("코드컬럼")).isEmpty()||!trim(x.get("코드ID")).isEmpty()){
+                String[] table=tables.split("\\|",-1),column=trim(x.get("코드컬럼")).split("\\|",-1),ids=trim(x.get("코드ID")).split("\\|",-1);
+                check(column.length==table.length&&ids.length==table.length,"테이블, 코드컬럼, 코드ID의 개수를 맞추세요.");
+                var links=new ArrayList<Attributes.CodeSource>();
+                for(int i=0;i<table.length;i++){
+                    var old=i<d.codeSources.size()?d.codeSources.get(i):null;
+                    if(old!=null&&old.tableNm().equals(table[i])&&old.columnNm().equals(column[i])&&old.codeId().equals(ids[i]))links.add(old);
+                    else links.add(new Attributes.CodeSource(trim(table[i]),trim(column[i]),trim(ids[i]),d.systemNm,d.dbNm));
+                }
+                d.codeSources=links;
+                d.tableNm="";
+            }
             d.sources=List.of();d.values=List.of();d.codeType="";
             return;
         }
+        d.codeSources=List.of();
+        d.tableNm=d.dbNm=d.systemNm="";
         d.codeType=switch(get(x,"코드유형",d.codeType).toUpperCase(Locale.ROOT)){
             case "","단일","단일코드","SINGLE"->"SINGLE";
             case "계층","계층코드","TREE"->"TREE";

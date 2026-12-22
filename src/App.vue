@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import StageButton from "./StageButton.vue";
 import WordBatch from "./WordBatch.vue";
 import SheetBoard from "./SheetBoard.vue";
 import SheetDesk from "./SheetDesk.vue";
 import Metadata from "./Metadata.vue";
 import DatabaseDesk from "./DatabaseDesk.vue";
 import WorkspaceTools from "./WorkspaceTools.vue";
+import AdminWorkspace from "./AdminWorkspace.vue";
 import DataTable from "./DataTable.vue";
 import ImpactPanel from "./ImpactPanel.vue";
 import StandardReports from "./StandardReports.vue";
@@ -19,6 +21,7 @@ import {
 } from "ag-grid-community";
 import {
   Layers,
+  LayoutDashboard, Database, Boxes, GitBranch, ShieldCheck,
   Settings,
   Table2,
   BookOpen,
@@ -31,7 +34,7 @@ import {
   ChevronLeft,
   ChevronRight,
   UserRound,
-  Check,
+
   Send,
   Save,
   History,
@@ -42,18 +45,28 @@ import {
   CheckCircle2,
   X,
 } from "lucide-vue-next";
-import { useWordCheck } from "./wordCheck";
-import WordHint from "./WordHint.vue";
-import GenerateAbbr from "./GenerateAbbr.vue";
+import EntryFields from "./EntryFields.vue";
+import {entryErrors} from "./entryValidation";
+const entryFields=ref<InstanceType<typeof EntryFields>>();
 import TermSplit from "./TermSplit.vue";
 const termSplit=ref<InstanceType<typeof TermSplit>>();
-import References from "./References.vue";
-const referenceDialog = ref<HTMLDialogElement>();
-const referencesOpen = ref(false);
+
 import { useSession } from "./session";
+import Dashboard from "./Dashboard.vue";
+const home = ref(true);
+const initialStatus = ref("");
+const dashboard = ref<InstanceType<typeof Dashboard>>();
+const tools = ref<InstanceType<typeof WorkspaceTools>>();
+const dbDesk = ref<InstanceType<typeof DatabaseDesk>>();
+const database = ref<{system?:string;history:boolean}>();
+function openDatabase(system?:string,history=false){
+  if(busy.value || !leave())return;
+  reset('requests');board.value=true;
+  database.value={system,history};
+}
 type View = "requests" | "words" | "pending";
 import Bulk from "./Bulk.vue";
-import AttributesForm from "./AttributesForm.vue";
+
 import {
   type Kind,
   type Row,
@@ -66,6 +79,8 @@ import {
   resources,
   warnings,
 } from "./catalog";
+const initial = ref("");
+const initialGroups = ["ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ", "abcdefghijklmnopqrstuvwxyz", "0123456789"];
 const target = ref<Kind | "">("");
 const group = ref("");
 const items = ref<Entry[]>([]);
@@ -88,41 +103,7 @@ const itemName = computed(() =>
   wordLike.value ? "단어명" : kind.value === "TERM" ? "용어명" : "도메인명",
 );
 const resource = computed(() => resources[kind.value]);
-const publicDialog = ref<HTMLDialogElement>(),
-  publicKeyword = ref(""),
-  publicError = ref("");
-const publicRows = ref<
-  { name: string; eng: string; abbr: string; description: string }[]
->([]);
-const publicPage = ref(0),
-  publicTotal = ref(0),
-  searching = ref(false);
-async function publicSearch(page = 0) {
-  if (searching.value) return;
-  searching.value = true;
-  publicTotal.value = 0;
-  publicError.value = "";
-  publicRows.value = [];
-  try {
-    const result = await session.call(
-      "public-standard/" +
-        (kind.value === "CODE" ? "domains" : resource.value) +
-        "?keyword=" +
-        encodeURIComponent(publicKeyword.value.trim()) +
-        "&page=" +
-        page,
-    );
-    publicPage.value = page;
-    publicRows.value = result.content;
-    publicTotal.value = result.totalElements;
-    if (!publicRows.value.length)
-      publicError.value = "조회된 공공표준이 없습니다.";
-  } catch (e) {
-    publicError.value = (e as Error).message;
-  } finally {
-    searching.value = false;
-  }
-}
+
 const picker = ref<HTMLDialogElement>(),
   findExisting = ref(""),
   nextType = ref("");
@@ -163,57 +144,7 @@ function useExisting(source: Row) {
   if (nextType.value === "DELETE") showImpact();
 }
 const errors = ref<Record<string, string>>({});
-function validate(f: Row, submit: boolean) {
-  const bad: Record<string, string> = {};
-  if (!f.wordNm.trim()) bad.wordNm = "이름을 입력하세요.";
-  if ((isWord.value || kind.value === "FORBIDDEN") && !f.engNm.trim())
-    bad.engNm = "영문명을 입력하세요.";
-  if (
-    !f.engAbbrNm.trim() &&
-    (wordLike.value || kind.value === "TERM" || f.detail.parts.length > 0)
-  )
-    bad.engAbbrNm = "약어를 입력하세요.";
-  if (kind.value !== "SYNONYM" && !f.wordDesc.trim())
-    bad.wordDesc = "설명을 입력하세요.";
-  if (submit) {
-    if (
-      !isWord.value &&
-      kind.value !== "SYNONYM" &&
-      !/^[가-힣A-Z0-9]+$/.test(f.wordNm.trim())
-    )
-      bad.wordNm = "한글, 영문 대문자, 숫자만 사용할 수 있습니다.";
-    if (isWord.value && !/^[A-Z0-9]+$/.test(f.engAbbrNm.trim()))
-      bad.engAbbrNm = "영문 대문자와 숫자만 입력하세요.";
-    if (f.wordDesc.trim() === f.wordNm.trim())
-      bad.wordDesc = "설명은 항목명과 달라야 합니다.";
-  }
-  if (submit) {
-    const d = f.detail,
-      find = (id: string) => items.value.find((w) => w.wordId === id);
-    if (kind.value === "TERM") {
-      if (!d.parts.length || d.parts.some((id) => !find(id)))
-        bad.parts = "구성 단어를 선택하세요.";
-      else if (
-        d.parts.map((id) => find(id)?.wordNm).join("") !== f.wordNm.trim()
-      )
-        bad.wordNm = "구성 단어 순서와 용어명을 확인하세요.";
-      else if (find(d.parts[d.parts.length - 1])?.classYn !== "Y")
-        bad.parts = "마지막 단어는 분류어여야 합니다.";
-      if (!find(d.domainId)) bad.domainId = "도메인을 연결하세요.";
-    }
-    if (kind.value === "DOMAIN" || kind.value === "CODE") {
-      if (!d.groupNm) bad.groupNm = "도메인그룹을 선택하세요.";
-      if (!Number.isInteger(d.length) || d.length <= 0)
-        bad.length = "길이는 양의 정수로 입력하세요.";
-      if (!Number.isInteger(d.scale) || d.scale < 0 || d.scale >= d.length)
-        bad.scale = "소수점은 0 이상, 길이 미만으로 입력하세요.";
-      if (d.restrictClass && !d.classifiers.length)
-        bad.classifiers = "분류어 제한에 사용할 분류어를 선택하세요.";
-    }
-  }
-  errors.value = bad;
-  return !Object.keys(bad).length;
-}
+
 function changeKind(k: Kind) {
   errors.value = {};
   const div = form.value.stdDivCd;
@@ -228,6 +159,7 @@ function changeKind(k: Kind) {
 function changeTarget(k: Kind | "") {
   if (!leave()) return;
   run(async () => {
+    initial.value = "";
     target.value = k;
     page.value = 0;
     group.value = "";
@@ -238,6 +170,7 @@ function changeTarget(k: Kind | "") {
 }
 function openStandard(result: { kind: Kind; reqId: string; listPage: number }) {
   run(async () => {
+    initial.value = "";
     target.value = result.kind;
     group.value = filter.value = query.value = "";
     page.value = result.listPage;
@@ -283,9 +216,9 @@ function showImpact() {
 }
 
 const session = useSession();
-const toolsPanel=ref<InstanceType<typeof WorkspaceTools>>();
-const databasePanel=ref<InstanceType<typeof DatabaseDesk>>();
-const metadataPanel=ref<InstanceType<typeof Metadata>>();
+const adminOpen=ref(false);
+const adminPanel=ref<InstanceType<typeof AdminWorkspace>>();
+watch(()=>[session.canAdmin, session.token],()=>{adminOpen.value=false});
 const views = {
   requests: "표준 신청",
   words: "표준 조회",
@@ -326,6 +259,8 @@ async function showTimeline() {
 }
 function logout() {
   if (leave()) {
+    adminOpen.value=false;
+    session.canAdmin=false;
     session.token = "";
     session.role = "";
     reset("requests");
@@ -370,9 +305,7 @@ const msg = ref(""),
   reason = ref(""),
   selected = ref(""),
   dirty = ref(false);
-const fields = ["wordNm", "engNm", "engAbbrNm"] as const;
-const labels = { wordNm: "단어명", engNm: "영문명", engAbbrNm: "영문약어명" };
-const hints = { wordNm: "예) 사용자", engNm: "예) User", engAbbrNm: "예) USR" };
+
 const empty = (): Row => ({
   targetTypeCd: catalogKind.value,
   detail: attributes(catalogKind.value),
@@ -380,60 +313,40 @@ const empty = (): Row => ({
   engNm: "",
   engAbbrNm: "",
   classYn: "N",
-  stdDivCd: session.defaultDivision,
+  stdDivCd: session.requestDivision,
   wordDesc: "",
   statusCd: "TEMP",
   applyType: "NEW",
 });
 const form = ref<Row>(empty());
-const abbrOptions = ref<string[]>([]);
+
 const nameChecked = ref(false);
-const writer = computed(() => session.role === "writer");
+const writer = computed(() => session.canRequest);
+watch(()=>session.accessVersion,()=>{
+  if(!session.token||busy.value)return;
+  if(home.value)dashboard.value?.refresh();
+  if(board.value&&!database.value&&!batchOpen.value&&!home.value)revision.value++;
+});
+const standardArea=computed(()=>!adminOpen.value&&!home.value&&!database.value);
+watch(()=>[session.canRequest,session.canReview],()=>{
+  if(!session.token||busy.value||home.value||database.value)return;
+  if((view.value==='requests'&&!session.canRequest)||(view.value==='pending'&&!session.canReview)){
+    desk.value=undefined;enterHome();
+  }
+});
 const edit = computed(
-  () => view.value === "requests" && form.value.statusCd === "TEMP",
+  () => writer.value && view.value === "requests" && form.value.statusCd === "TEMP" && (!form.value.reqId||session.requestDivisions.includes(form.value.stdDivCd)),
 );
 const editable = computed(
   () => edit.value && form.value.applyType !== "DELETE",
 );
-const autoCheck = () => !alias.value && editable.value;
-const checkAbbr = computed(
-  () =>
-    wordLike.value ||
-    kind.value === "TERM" ||
-    form.value.detail.parts.length > 0 ||
-    !!form.value.engAbbrNm.trim(),
-);
-const checkLabel = computed(
-  () => itemName.value + (checkAbbr.value ? "과 영문약어명" : ""),
-);
-const { result: nameResult, refresh: refreshName } = useWordCheck(
-  () => form.value,
-  autoCheck,
-  "wordNm",
-);
-const { result: abbrResult, refresh: refreshAbbr } = useWordCheck(
-  () => form.value,
-  autoCheck,
-  "engAbbrNm",
-);
-const wordStatus = computed(() => {
-  const both = checkAbbr.value
-    ? [nameResult.value, abbrResult.value]
-    : [nameResult.value];
-  return (
-    both.find((r) => r.state === "failed") ||
-    both.find((r) => r.state === "duplicate") ||
-    both.find((r) => r.state === "checking") ||
-    both.find((r) => r.state === "idle") ||
-    both[0]
-  );
-});
+
 const canApply = computed(
   () =>
     edit.value &&
     (form.value.applyType === "DELETE" ||
       (!alias.value
-        ? wordStatus.value.state === "available"
+        ? entryFields.value?.available
         : nameChecked.value)),
 );
 const date = (v?: string) =>
@@ -475,7 +388,7 @@ const columns = computed<ColDef<Row>[]>(
           ]
         : []),
       {
-        headerName: target.value === "WORD" ? "단어명" : "항목명",
+        headerName: target.value === "WORD" ? "단어명" : target.value === "TERM" ? "용어명" : "항목명",
         field: "wordNm",
         cellClass: "strong",
         flex: 1.3,
@@ -492,6 +405,10 @@ const columns = computed<ColDef<Row>[]>(
                   },
                 ]),
             { headerName: "영문약어명", field: "engAbbrNm", minWidth: 103 },
+            ...(catalogKind.value === "WORD" ? [{
+              headerName: "분류어 여부", field: "classYn", minWidth: 100,
+              valueFormatter: ({value}: {value:string}) => value === "Y" ? "예" : "아니요",
+            }] : []),
             ...active(session.schemas[catalogKind.value]).map(f=>({
               headerName:f.head,colId:"custom-"+f.id,minWidth:130,
               valueGetter:(p:{data?:Row})=>p.data?.detail.custom?.[f.id]||"",
@@ -590,6 +507,10 @@ async function run(fn: () => Promise<void>) {
 const batchOpen = ref(false);
 const batchPanel = ref<InstanceType<typeof WordBatch>>();
 function openBatch() {
+  if (batchOpen.value && adminOpen.value){
+    if(adminPanel.value?.leave())adminOpen.value=false;
+    return;
+  }
   if (batchOpen.value || !leave()) return;
   run(async()=>{
     session.schemas=await session.call("custom-fields/STANDARD");
@@ -602,6 +523,8 @@ function staged(id: string) {
   desk.value = { review: false, id };
 }
 function leave() {
+  if(adminOpen.value&&adminPanel.value&&!adminPanel.value.leave())return false;
+  if (database.value) return dbDesk.value?.canLeave() ?? true;
   if (batchOpen.value) return batchPanel.value?.leave() ?? true;
   return !dirty.value || window.confirm("저장하지 않은 변경사항을 버릴까요?");
 }
@@ -621,6 +544,7 @@ function choose(r?: Row) {
 function params() {
   return new URLSearchParams({
     keyword: query.value.trim(),
+    initial: initial.value,
     targetTypeCd: target.value.trim(),
     groupFilter: group.value,
     stdDivCd: session.standard,
@@ -664,7 +588,7 @@ watch(
     page.value = 0;
     const keep = dirty.value || (edit.value && !selected.value);
     if (keep && !dirty.value && !selected.value)
-      form.value.stdDivCd = session.defaultDivision;
+      form.value.stdDivCd = session.requestDivision;
     load(undefined, keep).catch((e) => (error.value = e.message));
   },
   { flush: "post" },
@@ -698,6 +622,11 @@ function work(create = false) {
   });
 }
 function reset(v: View) {
+  initial.value = "";
+  home.value = false;
+  database.value=undefined;
+  initialStatus.value = "";
+  adminOpen.value=false;
   batchOpen.value = false;
   editingDraft.value = undefined;
   if (v === "words" && target.value === "") target.value = "WORD";
@@ -711,34 +640,36 @@ function reset(v: View) {
   total.value = 0;
   choose();
 }
-function open(v: View) {
+function open(v: View, status = "", category?: Kind) {
   if (leave())
     run(async () => {
       session.schemas=await session.call("custom-fields/STANDARD");
+      if(category) target.value = category;
       reset(v);
+      initialStatus.value = status;
       board.value = v !== "words";
       preferred.value = undefined;
       revision.value++;
       if (!board.value) await load();
     });
 }
+function goHome() {
+  if (!busy.value && leave()) enterHome();
+}
+function enterHome() {
+  target.value = "";
+  reset("requests");
+  board.value = true;
+  preferred.value = undefined;
+  home.value = true;
+  dashboard.value?.refresh();
+}
 function login(role: string, pass?: string) {
   if (leave())
     run(async () => {
       await session.login(role, pass);
       password.value = "";
-      target.value = "";
-      reset(
-        writer.value
-          ? "requests"
-          : session.role === "admin"
-            ? "words"
-            : "pending",
-      );
-      board.value = view.value !== "words";
-      preferred.value = undefined;
-      revision.value++;
-      if (!board.value) await load();
+      enterHome();
     });
 }
 const desk = ref<{ review: boolean; id?: number | string }>();
@@ -810,7 +741,7 @@ watch(
     edit.value,
   ],
   () => {
-    if (session.token) catalog().catch((e) => (error.value = e.message));
+    if (session.token && !home.value) catalog().catch((e) => (error.value = e.message));
   },
 );
 watch(
@@ -875,7 +806,8 @@ function discard() {
 function save(state: string) {
   const f = form.value;
   run(async () => {
-    if (f.applyType !== "DELETE" && !validate(f, state === "APPLIED"))
+    errors.value = f.applyType === "DELETE" ? {} : entryErrors(f,state === "APPLIED",items.value);
+    if (Object.keys(errors.value).length)
       throw Error(Object.values(errors.value).join("\n"));
     if (state === "APPLIED") {
       const messages = warnings(f, items.value);
@@ -972,6 +904,7 @@ function differences(a: Row, b?: Row) {
     systemNm: "시스템",
     dbNm: "데이터베이스",
     tableNm: "테이블",
+    codeSources: "개별코드 연결",
     restrictClass: "분류어 제한",
   };
   const stringify = (v: any): string =>
@@ -980,6 +913,7 @@ function differences(a: Row, b?: Row) {
           .map((x) =>
             typeof x === "string"
               ? items.value.find((w) => w.wordId === x)?.wordNm || "만료"
+              : "codeId" in x ? [x.tableNm,x.columnNm,x.codeId].join(" / ")
               : x.value + " " + x.name + " (" + x.start + " ~ " + x.end + ")",
           )
           .join(", ")
@@ -1057,45 +991,26 @@ onMounted(async () => {
     </form>
   </div>
   <template v-if="session.token && session.role">
-    <header>
+    <header class="compactNav">
       <div class="brand">
         <Layers :size="30" color="#3769d7" :stroke-width="2.6" />MDM
       </div>
       <nav>
-        <button
-          v-if="writer"
-          :class="{ active: !batchOpen && view === 'requests' }"
-          @click="open('requests')"
-        >
-          <FilePenLine />표준 신청
+        <button :class="{active: home && !adminOpen}" @click="goHome">
+          <LayoutDashboard />대시보드
         </button>
-        <button v-if="writer" :class="{ active: batchOpen }" @click="openBatch">
-          <Table2 />표준 일괄 작업
-        </button>
-        <button
-          v-if="session.canReview"
-          :class="{ active: view === 'pending' }"
-          @click="open('pending')"
-        >
-          <ListChecks />결재 대기
-        </button>
-        <button :class="{ active: view === 'words' }" @click="open('words')">
-          <BookOpen />표준 조회
-        </button>
-        <Metadata
-          ref="metadataPanel"
-          v-if="writer || session.role === 'admin'"
-          :key="session.token"
-          @saved="!dirty && !board && search()"
-        />
-        <DatabaseDesk ref="databasePanel" :key="'database-'+session.token+session.role"/>
-        <button v-if="session.role==='admin'" @click="run(async()=>{await toolsPanel?.config()})"><Settings/>관리자</button>
+        <button :class="{active:standardArea}" @click="!standardArea && open('words')"><BookOpen/>표준사전관리</button>
+        <button :class="{active:database && !adminOpen}" @click="(!database || adminOpen) && openDatabase()"><Database/>데이터베이스관리</button>
+        <button disabled title="준비 중"><Boxes/>모델관리</button>
+        <button disabled title="준비 중"><GitBranch/>흐름관리</button>
+        <button disabled title="준비 중"><ShieldCheck/>품질관리</button>
+        <button v-if="session.canAdmin" :disabled="busy" :class="{ active:adminOpen }" @click="adminOpen=true"><Settings/>관리자</button>
       </nav>
       <span class="dev">{{ session.local ? "개발 환경" : session.dept }}</span>
-      <WorkspaceTools ref="toolsPanel" :key="session.token" @switch="login" @logout="logout"
-        @database="databasePanel?.open()" @metadata="metadataPanel?.open()" />
+      <WorkspaceTools ref="tools" :key="session.token" :busy="busy" @switch="login" @logout="logout" @read="dashboard?.refresh()" />
       <button
-        v-if="session.local"
+        v-if="session.local && session.role!=='admin'"
+        :disabled="busy"
         class="role"
         @click="login(writer ? 'reviewer' : 'writer')"
       >
@@ -1103,6 +1018,13 @@ onMounted(async () => {
         }}<span>{{ writer ? "결재자" : "신청자" }}로 전환</span>
       </button>
     </header>
+    <div v-if="standardArea" class="workNav" aria-label="표준사전관리 하위 메뉴">
+      <button v-if="writer" :class="{on:view==='requests'&&!batchOpen}" @click="open('requests')"><FilePenLine/>표준 신청</button>
+      <button :class="{on:view==='words'}" @click="open('words')"><BookOpen/>표준 조회</button>
+      <button v-if="writer" :class="{on:batchOpen}" @click="openBatch"><Table2/>표준 일괄 작업</button>
+      <button v-if="session.canReview" :class="{on:view==='pending'}" @click="open('pending')"><ListChecks/>결재 대기</button>
+      <Metadata v-if="writer" :key="session.token" @saved="!dirty && !board && search()"/>
+    </div>
     <SheetDesk
       v-if="desk"
       :review="desk.review"
@@ -1111,14 +1033,21 @@ onMounted(async () => {
       @changed="!batchOpen && showBoard($event)"
       @edit="editLine"
     />
-    <main :aria-busy="busy" :inert="busy">
-      <WordBatch v-if="batchOpen" ref="batchPanel" @staged="staged" />
+    <AdminWorkspace v-if="adminOpen && session.canAdmin" ref="adminPanel" @back="adminOpen=false"/>
+    <main v-show="!adminOpen" :aria-busy="busy" :inert="busy || adminOpen">
+      <Dashboard v-if="home" ref="dashboard" :key="session.token"
+        @standard="open('words','',$event)" @requests="open('requests',$event)"
+        @pending="open('pending')" @inbox="tools?.showInbox()"
+        @schemas="openDatabase($event)" @sync="openDatabase(undefined,true)" @batch="openBatch" />
+      <DatabaseDesk v-else-if="database" embedded inventory ref="dbDesk" :key="session.token+session.canAdmin+(session.canAdmin?'':session.accessVersion)" :initial-system="database.system" :initial-history="database.history" />
+      <WordBatch v-else-if="batchOpen" ref="batchPanel" @staged="staged" />
       <SheetBoard
         v-else-if="board"
         :key="session.token + view"
         :review="view === 'pending'"
         :revision="revision"
         :initial="preferred"
+        :initial-status="initialStatus"
         @work="work()"
         @create="work(true)"
         @open="openDesk"
@@ -1192,6 +1121,13 @@ onMounted(async () => {
                 </button>
               </div>
             </div>
+            <div v-if="view==='words' && ['WORD','TERM'].includes(catalogKind)" class="initials" role="group" aria-label="첫 글자 검색">
+              <button :disabled="busy" :aria-pressed="!initial" @click="initial=''; search()">전체</button>
+              <span v-for="letters in initialGroups" :key="letters">
+                <button v-for="letter in letters" :key="letter" :disabled="busy" :aria-pressed="initial===letter"
+                  @click="initial=initial===letter?'':letter; search()">{{ letter }}</button>
+              </span>
+            </div>
             <form class="filters" @submit.prevent="search()">
               <select
                 :value="session.standard"
@@ -1228,7 +1164,7 @@ onMounted(async () => {
               <div class="find">
                 <Search /><input
                   v-model="query"
-                  placeholder="항목명, 영문명, 약어, 인포타입 검색"
+                  :placeholder="target==='TERM'?'용어명, 영문명, 약어, 인포타입 검색':target==='WORD'?'단어명, 영문명, 약어 검색':'항목명, 영문명, 약어, 인포타입 검색'"
                   aria-label="검색어"
                 />
               </div>
@@ -1240,6 +1176,7 @@ onMounted(async () => {
                   query = '';
                   filter = '';
                   group = '';
+                  initial = '';
                   search();
                 "
               >
@@ -1295,17 +1232,15 @@ onMounted(async () => {
                   <Trash2 />{{ form.staged ? "항목 삭제" : "임시저장 삭제" }}
                 </button>
                 <button v-if="!form.staged" title="항목만 저장합니다" @click="save('TEMP')"><Save />임시저장</button
-                ><button
-                  class="primary"
-                  :disabled="!canApply"
-                  @click="save('APPLIED')"
                 >
-                  <Send />{{ form.staged ? "수정 저장" : "신청 추가" }}
+                <button v-if="form.staged" class="primary" :disabled="busy || !canApply" @click="save('APPLIED')">
+                  <Send />수정 저장
                 </button>
+                <StageButton v-else :disabled="busy || !canApply" @click="save('APPLIED')" />
               </div>
               <div
                 class="end"
-                v-else-if="view === 'words' && selected && writer"
+                v-else-if="view === 'words' && selected && writer && session.requestDivisions.includes(form.stdDivCd)"
               >
                 <button @click="start('UPDATE')"><SquarePen />수정 신청</button
                 ><button @click="start('DELETE')"><Trash2 />삭제 신청</button>
@@ -1313,7 +1248,7 @@ onMounted(async () => {
               <button
                 class="end"
                 v-else-if="
-                  view === 'requests' && writer && form.statusCd === 'APPLIED'
+                  view === 'requests' && writer && session.requestDivisions.includes(form.stdDivCd) && form.statusCd === 'APPLIED'
                 "
                 @click="
                   form.sheetId ? openDesk(form.sheetId) : decide('WITHDRAW')
@@ -1324,7 +1259,7 @@ onMounted(async () => {
               <button
                 class="end primary"
                 v-else-if="
-                  writer && ['REJECTED', 'WITHDRAWN'].includes(form.statusCd)
+                  writer && session.requestDivisions.includes(form.stdDivCd) && ['REJECTED', 'WITHDRAWN'].includes(form.statusCd)
                 "
                 @click="
                   form.sheetId
@@ -1532,7 +1467,7 @@ onMounted(async () => {
                       "
                       :disabled="!editable || form.applyType !== 'NEW'"
                     >
-                      <option v-for="(d, k) in divisions" :value="k">
+                      <option v-for="(d, k) in edit ? session.writableDivisions : divisions" :value="k">
                         {{ d }}
                       </option>
                     </select></label
@@ -1566,174 +1501,13 @@ onMounted(async () => {
                     </select></label
                   >
                 </div>
-                <div class="subtitle">
-                  {{ kinds[kind] }} 정보
-                  <button v-if="editable && !alias && form.applyType !== 'DELETE'"
-                    @click="referencesOpen = true; referenceDialog?.showModal()">
-                    참조사전 검색
-                  </button>
-                  <button
-                    v-if="editable && form.applyType === 'NEW' && !alias"
-                    @click="
-                      publicKeyword = form.wordNm;
-                      publicRows = [];
-                      publicTotal = 0;
-                      publicError = '';
-                      publicDialog?.showModal();
-                    "
-                  >
-                    공공표준 검색</button
-                  ><small><i>*</i> 필수 입력</small>
-                </div>
-                <div
-                  class="line"
-                  v-for="key in fields"
-                  v-show="
-                    key !== 'engNm' || kind !== 'SYNONYM'
-                  "
-                >
-                  <label :for="key"
-                    >{{ key === "wordNm" ? itemName : labels[key] }}
-                    <i
-                      v-if="
-                        (key !== 'engNm' || isWord || kind === 'FORBIDDEN') &&
-                        (key !== 'engAbbrNm' ||
-                          wordLike ||
-                          kind === 'TERM' ||
-                          form.detail.parts.length > 0)
-                      "
-                      >*</i
-                    ></label
-                  >
-                  <WordHint
-                    :options="key === 'engAbbrNm' && editable && isWord ? abbrOptions : undefined"
-                    @select-abbr="form.engAbbrNm = $event"
-                    :checked="
-                      key === 'wordNm' ? nameResult.matches : abbrResult.matches
-                    "
-                    :enabled="autoCheck()"
-                    :row="form"
-                    :field="key"
-                    ><input
-                      :id="key"
-                      :aria-invalid="!!errors[key]"
-                      :title="errors[key]"
-                      v-model="form[key]"
-                      :placeholder="
-                        wordLike
-                          ? hints[key]
-                          : key === 'wordNm'
-                            ? itemName + ' 입력'
-                            : labels[key] + ' 입력'
-                      "
-                      :readonly="
-                        !editable ||
-                        (kind === 'TERM' && key !== 'wordNm') ||
-                        ((key === 'wordNm' ||
-                          (key === 'engAbbrNm' &&
-                            ['DOMAIN', 'CODE'].includes(kind))) &&
-                          form.applyType !== 'NEW')
-                      "
-                      @input="key === 'wordNm' && (nameChecked = false)"
-                    />
-                  </WordHint>
-                  <button v-if="editable && kind==='TERM' && key==='wordNm'" :disabled="!form.wordNm.trim() || termSplit?.busy" @click="termSplit?.split()">분할</button>
-                  <GenerateAbbr
-                    v-if="editable && isWord && key === 'engNm'"
-                    :row="form"
-                    @error="error = $event"
-                    @generated="form.engAbbrNm = $event"
-                    @choices="abbrOptions = $event"
-                  />
-                  <button
-                    v-if="
-                      editable &&
-                      alias &&
-                      key === 'wordNm' &&
-                      form.applyType === 'NEW'
-                    "
-                    :class="{ passed: nameChecked }"
-                    :disabled="!form[key].trim()"
-                    @click="verifyName()"
-                  >
-                    <Check v-if="nameChecked" />{{
-                      nameChecked ? "확인완료" : "중복확인"
-                    }}
-                  </button>
-                </div>
-                <TermSplit v-if="editable && kind==='TERM'" ref="termSplit" :items="items" :form="form"
-                  @changed="dirty=true; errors={}" @added="items.push($event)" />
-                <div class="line" v-if="isWord">
-                  <label>분류어 여부</label
-                  ><label v-for="opt in ['Y', 'N']" class="radio"
-                    ><input
-                      type="radio"
-                      :disabled="!editable"
-                      v-model="form.classYn"
-                      :value="opt"
-                    />{{ opt === "Y" ? "예" : "아니요" }}</label
-                  >
-                </div>
-                <div class="line">
-                  <label for="description"
-                    >설명 <i v-if="kind !== 'SYNONYM'">*</i></label
-                  ><textarea
-                    id="description"
-                    :aria-invalid="!!errors.wordDesc"
-                    :title="errors.wordDesc"
-                    v-model="form.wordDesc"
-                    :readonly="!editable"
-                    placeholder="의미와 사용 기준을 입력하세요."
-                    maxlength="2000"
-                  />
-                </div>
-                <AttributesForm
-                  :errors="errors"
-                  :form="form"
-                  :items="items"
-                  :editable="editable"
-                  @changed="dirty = true"
-                  @error="error = $event"
-                />
-                <p
-                  v-if="autoCheck()"
-                  class="hint"
-                  role="status"
-                  :data-check="wordStatus.state"
-                  :style="{
-                    color: ['failed', 'duplicate'].includes(wordStatus.state)
-                      ? '#af3034'
-                      : wordStatus.state === 'available'
-                        ? '#157557'
-                        : undefined,
-                  }"
-                >
-                  <template v-if="wordStatus.state === 'checking'"
-                    >중복 확인 중…</template
-                  >
-                  <template v-else-if="wordStatus.state === 'available'"
-                    >사용 가능한 {{ checkLabel }}입니다.</template
-                  >
-                  <template v-else-if="wordStatus.state === 'failed'"
-                    >중복 확인 실패 · {{ wordStatus.message }}
-                    <button
-                      @click="
-                        refreshName();
-                        refreshAbbr();
-                      "
-                    >
-                      다시 시도
-                    </button></template
-                  >
-                  <template v-else-if="wordStatus.state === 'duplicate'">{{
-                    wordStatus.message
-                  }}</template>
-                  <template v-else
-                    >{{ checkLabel }}을 입력하면 중복을 자동으로
-                    확인합니다.</template
-                  >
-                </p>
-                <p class="hint" v-else-if="edit && !canApply">
+                <EntryFields ref="entryFields" :form="form" :items="items" :editable="editable" :errors="errors"
+                  v-model:name-checked="nameChecked" :splitting="termSplit?.busy" @split="termSplit?.split()" @verify="verifyName()"
+                  @changed="dirty=true" @error="error=$event">
+                  <TermSplit v-if="editable && kind==='TERM'" ref="termSplit" :items="items" :form="form"
+                    @changed="dirty=true; errors={}" @added="items.push($event)" />
+                </EntryFields>
+                <p class="hint" v-if="alias && edit && !canApply">
                   {{ itemName }} 중복확인 후 신청할 수 있습니다.
                 </p>
                 <div
@@ -1848,54 +1622,7 @@ onMounted(async () => {
         @pick="(i) => useExisting(options[i])"
       />
     </dialog>
-    <dialog ref="referenceDialog" style="width:min(1080px,94vw)" @close="referencesOpen=false">
-      <References v-if="referencesOpen" :row="form" @close="referenceDialog?.close()" />
-    </dialog>
-    <dialog ref="publicDialog">
-      <div class="bar">
-        <h2>공공표준 검색</h2>
-        <button class="end" @click="publicDialog?.close()">닫기</button>
-      </div>
-      <form class="filters" @submit.prevent="publicSearch()">
-        <input v-model="publicKeyword" required placeholder="검색어" /><button
-          class="primary"
-        >
-          검색
-        </button>
-      </form>
-      <p>{{ searching ? "조회 중…" : publicError }}</p>
-      <div class="bar" v-if="publicTotal">
-        총 {{ publicTotal }}건 · {{ publicPage + 1 }} /
-        {{ Math.ceil(publicTotal / 20) }}쪽
-        <button
-          class="end"
-          :disabled="!publicPage"
-          @click="publicSearch(publicPage - 1)"
-        >
-          이전</button
-        ><button
-          :disabled="(publicPage + 1) * 20 >= publicTotal"
-          @click="publicSearch(publicPage + 1)"
-        >
-          다음
-        </button>
-      </div>
-      <button
-        class="option"
-        v-for="p in publicRows"
-        @click="
-          form.wordNm = p.name;
-          if(kind!=='TERM'){ form.engNm = p.eng; form.engAbbrNm = p.abbr; }
-          form.wordDesc = p.description;
-          nameChecked = false;
-          dirty = true;
-          publicDialog?.close();
-        "
-      >
-        {{ p.name }} · {{ p.abbr }} {{ p.eng }}
-        <small>{{ p.description }}</small>
-      </button>
-    </dialog>
+
   </template>
   <div v-if="error || msg" role="alert" class="toast" :class="{ error }">
     <CheckCircle2 v-if="!error" />{{ error || msg

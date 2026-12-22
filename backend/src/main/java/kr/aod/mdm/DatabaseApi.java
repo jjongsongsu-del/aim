@@ -33,14 +33,44 @@ class DatabaseApi {
         String vendor,String version,String host,int port,String database,String account,String password,List<String> schemas,long revision){}
     record Schedule(String cron,boolean auto,long revision){}
     record Range(LocalDate from,LocalDate to,String action){}
-    record Rev(long revision){}
+    record Key(String schema_nm,String kind,String parent_nm,String name,String change){}
+    record Rev(long revision,List<Key> selected){}
+    boolean collector(Principal u,UUID id){
+        return sql.queryForObject("""
+            SELECT EXISTS(SELECT FROM mdm_database WHERE id=? AND retired_at IS NULL
+            AND mdm_allowed(?,'SCHEMA_COLLECT','',system_id::text,id::text,environment))
+            """,Boolean.class,id,u.getName());
+    }
+    @PostMapping("/{id}/retire")
+    @Transactional
+    Object retire(Principal u,@PathVariable UUID id,@RequestBody Rev input){
+        flow.require(u,"admin");
+        fresh(sql.update("""
+            UPDATE mdm_database SET retired_at=now(),retired_by=?,cron=null,next_run=null,auto_sync=false,
+              revision=revision+1 WHERE id=? AND retired_at IS NULL AND revision=?
+            """,u.getName(),id,input.revision)==1);
+        return ok(true);
+    }
     @GetMapping
-    Object list(Principal u,@RequestParam(defaultValue="false")boolean manage){
+    Object list(Principal u,@RequestParam(defaultValue="false")boolean manage,@RequestParam(defaultValue="false")boolean inventory){
         if(manage)flow.require(u,"admin");else flow.require(u,"admin","writer","reviewer","inspector");
-        var systems=sql.queryForList("SELECT * FROM mdm_db_system s WHERE ? OR EXISTS (SELECT 1 FROM mdm_database d WHERE d.system_id=s.id AND d.published_at IS NOT NULL) ORDER BY name",manage);
+        var systems=sql.queryForList("SELECT * FROM mdm_db_system s WHERE ? OR EXISTS (SELECT 1 FROM mdm_database d WHERE d.system_id=s.id AND d.retired_at IS NULL AND (? OR d.published_at IS NOT NULL)) ORDER BY name",manage,inventory);
         var codes=sql.queryForList("SELECT code,label,enabled FROM mdm_common_code WHERE category='DB_ENV' ORDER BY code");
         String fields=manage?",host,port,database_nm AS database,account,schemas::text,cron,auto_sync,next_run,collected_at,last_error,revision":"";
-        var dbs=sql.queryForList("SELECT id,system_id,environment,label,description,vendor,version,family,published_at"+fields+" FROM mdm_database WHERE ? OR published_at IS NOT NULL ORDER BY label",manage);
+        var dbs=sql.queryForList("SELECT id,system_id,environment,label,description,vendor,version,family,published_at"+fields+
+            (inventory&&!manage?",collected_at,revision":"")+
+            ",mdm_allowed(?,'SCHEMA_COLLECT','',system_id::text,id::text,environment) AS can_collect FROM mdm_database WHERE retired_at IS NULL AND (? OR published_at IS NOT NULL) ORDER BY label",u.getName(),manage||inventory);
+        if(inventory||manage){
+            var totals=new HashMap<Object,Map<String,Object>>();
+            for(var row:sql.queryForList("""
+                SELECT db,scope,
+                    count(*) FILTER(WHERE kind IN ('TABLE','FOREIGN TABLE','PARTITIONED TABLE')) AS tables,
+                    count(*) FILTER(WHERE kind='COLUMN') AS columns,
+                    count(*) FILTER(WHERE kind NOT IN ('TABLE','FOREIGN TABLE','PARTITIONED TABLE','COLUMN')) AS others
+                FROM mdm_db_object o JOIN mdm_database d ON o.db=d.id WHERE d.retired_at IS NULL GROUP BY db,scope
+                """))totals.computeIfAbsent(row.get("db"),key->new HashMap<>()).put(row.get("scope").toString(),row);
+            for(var d:dbs)d.put("totals",totals.getOrDefault(d.get("id"),Map.of()));
+        }
         if(manage)for(var db:dbs)db.put("schemas",json.readTree(db.get("schemas").toString()));
         return ok(Map.of("systems",systems,"codes",codes,"databases",dbs));
     }
@@ -64,7 +94,7 @@ class DatabaseApi {
         check(("MongoDB".equals(d.vendor)?"NOSQL":"RDBMS").equals(d.family),"데이터베이스 유형과 종류를 확인하세요.");
         String password=d.password;
         if(trim(password).isEmpty()&&d.id!=null){
-            var secret=sql.queryForList("SELECT secret FROM mdm_database WHERE id=? AND host=? AND port=? AND vendor=? AND database_nm=? AND account=?",String.class,
+            var secret=sql.queryForList("SELECT secret FROM mdm_database WHERE id=? AND retired_at IS NULL AND host=? AND port=? AND vendor=? AND database_nm=? AND account=?",String.class,
                 d.id,d.host,d.port,d.vendor,d.database,d.account);
             check(!secret.isEmpty(),"접속 대상을 변경하면 비밀번호를 다시 입력하세요.");
             password=meta.secret(secret.getFirst(),d.id,false);
@@ -97,13 +127,13 @@ class DatabaseApi {
         else{
             args.add(d.revision);
             boolean sameTarget=!sql.queryForList("""
-                SELECT 1 FROM mdm_database WHERE id=? AND revision=? AND host=? AND port=? AND database_nm=? AND account=?
+                SELECT 1 FROM mdm_database WHERE id=? AND retired_at IS NULL AND revision=? AND host=? AND port=? AND database_nm=? AND account=?
                 AND vendor=? AND schemas=?::jsonb FOR UPDATE
                 """,id,d.revision,d.host,d.port,d.database,d.account,d.vendor,json.writeValueAsString(schemas)).isEmpty();
             fresh(sql.update("""
                 UPDATE mdm_database SET system_id=?,label=?,environment=?,family=?,vendor=?,description=?,host=?,port=?,database_nm=?,account=?,
                  secret=?,version=?,schemas=?::jsonb,revision=revision+1,last_error=NULL
-                WHERE id=? AND revision=?
+                WHERE id=? AND retired_at IS NULL AND revision=?
                 """,args.toArray())==1);
             if(!sameTarget){
                 sql.update("UPDATE mdm_database SET collected_at=NULL,cron=NULL,next_run=NULL,auto_sync=false WHERE id=?",id);
@@ -123,7 +153,7 @@ class DatabaseApi {
     Object schedule(Principal u,@PathVariable UUID id,@RequestBody Schedule s){
         flow.require(u,"admin");
         Timestamp time=next(trim(s.cron));
-        fresh(sql.update("UPDATE mdm_database SET cron=?,auto_sync=?,next_run=?,revision=revision+1 WHERE id=? AND revision=?",
+        fresh(sql.update("UPDATE mdm_database SET cron=?,auto_sync=?,next_run=?,revision=revision+1 WHERE id=? AND retired_at IS NULL AND revision=?",
             time==null?null:trim(s.cron),time!=null&&s.auto,time,id,s.revision)==1);
         return ok(true);
     }
@@ -136,12 +166,17 @@ class DatabaseApi {
                     WHEN m.attributes IS DISTINCT FROM c.attributes THEN 'UPDATE' ELSE 'SAME' END AS change
                FROM c FULL JOIN m USING(schema_nm,kind,parent_nm,name))
         """;
-    private int publish(UUID id,String action,String actor,boolean apply){
+    private int publish(UUID id,String action,String actor,boolean apply,List<Key> selected){
         UUID run=UUID.randomUUID();
         int count=sql.update(DIFF+"""
             INSERT INTO mdm_db_change(db,run_id,event_at,action,actor,change,schema_nm,kind,parent_nm,name,before_value,after_value)
             SELECT ?,?,statement_timestamp(),?,?,change,schema_nm,kind,parent_nm,name,before_value,after_value FROM diff WHERE change<>'SAME'
-            """,id,id,id,run,action,actor);
+            """ + (selected==null?"":"""
+               AND EXISTS(SELECT FROM jsonb_to_recordset(?::jsonb) AS k(schema_nm text,kind text,parent_nm text,name text,change text)
+                   WHERE (k.schema_nm,k.kind,k.parent_nm,k.name,k.change)=
+                     (diff.schema_nm,diff.kind,diff.parent_nm,diff.name,diff.change))
+             """),selected==null?new Object[]{id,id,id,run,action,actor}:new Object[]{id,id,id,run,action,actor,json.writeValueAsString(selected)});
+        if(selected!=null)fresh(count==selected.size());
         if(apply){
             if(count>0){
                 sql.update("""
@@ -178,17 +213,18 @@ class DatabaseApi {
         flush.run();
         sql.update("UPDATE mdm_database SET collected_at=clock_timestamp(),last_error=NULL,revision=revision+1 WHERE id=?",id);
         boolean sync=scheduled&&Boolean.TRUE.equals(d.get("auto_sync"));
-        return publish(id,sync?"AUTO":"COLLECT",actor,sync);
+        return publish(id,sync?"AUTO":"COLLECT",actor,sync,null);
     }
     @PostMapping("/{id}/{action:collect|apply}")
     @Transactional
     Object execute(Principal u,@PathVariable UUID id,@PathVariable String action,@RequestBody Rev input){
-        flow.require(u,"admin");
-        var rows=sql.queryForList("SELECT collected_at FROM mdm_database WHERE id=? AND revision=? FOR UPDATE",id,input.revision);
+        if(!action.equals("collect")||!collector(u,id))flow.require(u,"admin");
+        var rows=sql.queryForList("SELECT collected_at FROM mdm_database WHERE id=? AND retired_at IS NULL AND revision=? FOR UPDATE",id,input.revision);
         fresh(!rows.isEmpty());
         if(action.equals("collect"))return ok(scan(id,u.getName(),false));
         check(rows.getFirst().get("collected_at")!=null,"먼저 메타수집을 실행하세요.");
-        return ok(publish(id,"APPLY",u.getName(),true));
+        if(input.selected!=null)check(!input.selected.isEmpty()&&input.selected.size()<=5000,"적용할 변경을 1~5,000개 선택하세요.");
+        return ok(publish(id,"APPLY",u.getName(),true,input.selected));
     }
     @Scheduled(fixedDelay=10000,initialDelay=10000)
     void due(){
@@ -212,11 +248,13 @@ class DatabaseApi {
     private Timestamp midnight(LocalDate date){return Timestamp.from(date.atStartOfDay(SEOUL).toInstant());}
     @GetMapping("/{id}/objects")
     Object objects(Principal u,@PathVariable UUID id,@RequestParam String scope,@RequestParam(defaultValue="")String keyword,
-        @RequestParam(defaultValue="")String schema,@RequestParam(defaultValue="")String kind,@RequestParam(defaultValue="")String change,
+        @RequestParam(defaultValue="")String family,@RequestParam(defaultValue="false")boolean inventory,@RequestParam(defaultValue="")String schema,@RequestParam(defaultValue="")String kind,@RequestParam(defaultValue="")String change,
         @RequestParam(defaultValue="")String action,@RequestParam(required=false)LocalDate from,@RequestParam(required=false)LocalDate to,
         @RequestParam(defaultValue="0")int page){
         boolean managed=scope.equals("M");
-        if(managed)flow.require(u,"admin","writer","reviewer","inspector");else flow.require(u,"admin");
+        boolean overview=scope.equals("C")&&inventory&&!collector(u,id);
+        if(managed||overview||(scope.equals("C")&&collector(u,id)))flow.require(u,"admin","writer","reviewer","inspector");else flow.require(u,"admin");
+        if(!scope.equals("H"))check(!sql.queryForList("SELECT FROM mdm_database WHERE id=? AND retired_at IS NULL",id).isEmpty(),"폐기되었거나 없는 데이터베이스입니다.");
         check(page>=0&&Set.of("M","C","H").contains(scope),"조회 조건을 확인하세요.");
         var args=new ArrayList<Object>();
         String base;
@@ -224,7 +262,7 @@ class DatabaseApi {
             base="WITH source AS (SELECT schema_nm,kind,parent_nm,name,NULL::jsonb AS before_value,attributes AS after_value,'MANAGED' AS change FROM mdm_db_object WHERE db=? AND scope='M')";
             args.add(id);
         }else if(scope.equals("C")){
-            base=DIFF+", source AS (SELECT * FROM diff WHERE EXISTS(SELECT 1 FROM mdm_database WHERE id=? AND collected_at IS NOT NULL))";
+            base=DIFF+", source AS (SELECT "+(overview?"schema_nm,kind,parent_nm,name,change,NULL AS before_value,NULL AS after_value":"*")+" FROM diff WHERE EXISTS(SELECT 1 FROM mdm_database WHERE id=? AND collected_at IS NOT NULL))";
             args.addAll(List.of(id,id,id));
         }else{
             base="WITH source AS (SELECT * FROM mdm_db_change WHERE db=?";
@@ -234,7 +272,12 @@ class DatabaseApi {
             if(!action.isEmpty()){base+=" AND action=?";args.add(action);}
             base+=")";
         }
-        String where=" WHERE true";
+        String where=" WHERE true"+switch(family){
+            case "TABLE"->" AND kind IN ('TABLE','PARTITIONED TABLE','FOREIGN TABLE')";
+            case "COLUMN"->" AND kind='COLUMN'";
+            case "OTHER"->" AND kind NOT IN ('TABLE','PARTITIONED TABLE','FOREIGN TABLE','COLUMN')";
+            default->"";
+        };
         if(!keyword.isEmpty()){where+=" AND strpos(lower(parent_nm||' '||name),lower(?))>0";args.add(keyword);}
         if(!schema.isEmpty()){where+=" AND schema_nm=?";args.add(schema);}
         if(!kind.isEmpty()){where+=" AND kind=?";args.add(kind);}
@@ -264,7 +307,7 @@ class DatabaseApi {
                count(*) FILTER(WHERE change='NEW') AS added,count(*) FILTER(WHERE change='UPDATE') AS modified,
                count(*) FILTER(WHERE change='DELETE') AS removed
             FROM mdm_db_change c JOIN mdm_database d ON d.id=c.db JOIN mdm_db_system s ON s.id=d.system_id
-            WHERE c.action='AUTO' GROUP BY c.run_id,c.db,s.name,d.label,d.environment,c.event_at ORDER BY c.event_at DESC LIMIT 30
+            WHERE c.action='AUTO' AND d.retired_at IS NULL GROUP BY c.run_id,c.db,s.name,d.label,d.environment,c.event_at ORDER BY c.event_at DESC LIMIT 30
             """));
     }
 }

@@ -36,12 +36,26 @@ class FlowGraph {
              return row;
           }).toList();
     }
-    Map<String,Set<String>> directory(){
+    Map<String,Set<String>> directory(){return directory("");}
+    Map<String,Set<String>> directory(String div){
         var all=new HashMap<String,Set<String>>();
         for(var p:sql.queryForList("SELECT login,role_cd FROM tbst_person WHERE hash_value IS NOT NULL OR ?",local)){
             String user=(String)p.get("login");
             all.put("USER:"+user,Set.of(user));
-            all.computeIfAbsent("ROLE:"+p.get("role_cd"),k->new TreeSet<>()).add(user);
+        }
+        for(var a:sql.queryForList("""
+            SELECT DISTINCT a.login,a.role_id FROM mdm_assignment a
+            WHERE a.scope='ALL' OR (a.scope='DIV' AND (a.target=? OR ?=''))
+            """,div,div)){
+            String user=(String)a.get("login");
+            if(all.containsKey("USER:"+user))all.computeIfAbsent("ROLE:"+a.get("role_id"),k->new TreeSet<>()).add(user);
+        }
+        for(var a:sql.queryForList("""
+            SELECT p.login,r.action FROM tbst_person p CROSS JOIN (VALUES ('STANDARD_REQUEST'),('STANDARD_APPROVE'),('STANDARD_REVIEW')) r(action)
+            WHERE EXISTS(SELECT FROM tbst_division d WHERE (?='' OR d.code=?) AND mdm_allowed(p.login,r.action,d.code))
+            """,div,div)){
+            String user=(String)a.get("login");
+            if(all.containsKey("USER:"+user))all.computeIfAbsent("RIGHT:"+a.get("action"),k->new TreeSet<>()).add(user);
         }
         for(var p:sql.queryForList("""
           SELECT p.kind,p.id,coalesce(m.member_login,g.member_login) AS login
@@ -71,7 +85,7 @@ class FlowGraph {
         boolean publish=mode.equals("publish");
         boolean disable=mode.equals("disable");
         index(d.plan);
-        if(publish)compile(d.plan,null);
+        if(publish)compile(d.plan,null,d.div);
         String raw=json.writeValueAsString(d.plan);
         check(raw.getBytes(StandardCharsets.UTF_8).length<=65535,"설계 크기를 줄여주세요.");
         if(d.rev==0){
@@ -137,13 +151,13 @@ class FlowGraph {
             case "LT"->Integer.parseInt(fact)<Integer.parseInt(value);default->false;
         };
     }
-    Run compile(Plan p,Word w){
+    Run compile(Plan p,Word w,String div){
         var graph=index(p);
         var first=start(p);
         Set<String> visited=new HashSet<>();
         walk(graph,first,new HashSet<>(),visited,"WAIT");
         check(p.nodes.stream().anyMatch(n->"DONE".equals(n.type)),"승인 완료 단계가 필요합니다.");
-        var directory=directory();
+        var directory=directory(div);
         Map<String,List<String>> owners=new TreeMap<>();
         Map<String,Boolean> tests=new TreeMap<>();
         String dept=w==null?"":sql.queryForObject("SELECT dept FROM tbst_person WHERE login=?",String.class,w.applicant());
@@ -171,6 +185,7 @@ class FlowGraph {
                 check(Set.of("ANY","ALL","MAJORITY").contains(trim(n.rule))&&n.actors!=null,n.label+" 처리 방식을 선택하세요.");
                 var eligible=new TreeSet<String>();
                 for(String key:n.actors)eligible.addAll(directory.getOrDefault(key,Set.of()));
+                eligible.retainAll(directory.getOrDefault(n.type.equals("APPROVE")?"RIGHT:STANDARD_APPROVE":"RIGHT:STANDARD_REVIEW",Set.of()));
                 if(w!=null)eligible.remove(w.applicant());
                 else check(!eligible.isEmpty(),n.label+"의 결재 후보가 없습니다.");
                 owners.put(n.id,List.copyOf(eligible));
@@ -191,7 +206,7 @@ class FlowGraph {
     record Simulation(Plan plan,Map<String,String> facts,Map<String,String> decisions){}
     List<Map<String,Object>> simulate(Simulation sample){
         check(sample.facts!=null&&sample.decisions!=null,"시험 조건을 확인하세요.");
-        var run=compile(sample.plan,null);
+        var run=compile(sample.plan,null,trim(sample.facts.get("div")));
         var graph=index(sample.plan);
         var n=start(sample.plan);
         var path=new ArrayList<Map<String,Object>>();
@@ -225,7 +240,7 @@ class FlowGraph {
         var rows=sql.queryForList("SELECT published,version FROM mdm_flow WHERE div=? AND kind=? AND published IS NOT NULL",w.stdDivCd(),scope(w.targetTypeCd()));
         if(rows.isEmpty())return false;
         var row=rows.getFirst();
-        Run run=compile(json.readValue((String)row.get("published"),Plan.class),w);
+        Run run=compile(json.readValue((String)row.get("published"),Plan.class),w,w.stdDivCd());
         String raw=json.writeValueAsString(run);
         check(raw.getBytes(StandardCharsets.UTF_8).length<=65535,"워크플로우의 결재 후보 수를 줄여주세요.");
         sql.update("INSERT INTO mdm_run(req_id,version,snapshot) VALUES(?::uuid,?,?)",w.reqId(),row.get("version"),raw);
@@ -260,7 +275,8 @@ class FlowGraph {
                 INSERT INTO mdm_step(req_id,step_no,original_user,owner_id,majority,final_step,node_id,step_nm,step_type,vote_rule)
                 VALUES(?::uuid,?,?,?,?,?,?,?,?,?)
                 """,w.reqId(),step,owner,owner,n.rule.equals("MAJORITY"),n.type.equals("APPROVE"),n.id,n.label,n.type,n.rule);
-            sql.update("INSERT INTO tbst_notice(req_id,recipient,message) VALUES(?::uuid,?,?)",w.reqId(),owner,w.wordNm()+" · "+n.label+" 요청");
+            if(sql.queryForObject("SELECT mdm_allowed(?,?,?)",Boolean.class,owner,n.type.equals("APPROVE")?"STANDARD_APPROVE":"STANDARD_REVIEW",w.stdDivCd()))
+                sql.update("INSERT INTO tbst_notice(req_id,recipient,message) VALUES(?::uuid,?,?)",w.reqId(),owner,w.wordNm()+" · "+n.label+" 요청");
         }
         return false;
     }

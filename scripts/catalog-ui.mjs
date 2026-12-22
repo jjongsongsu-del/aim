@@ -13,7 +13,7 @@ const click = async (name) => {
 const ready = () => p.locator("main[aria-busy=false]").waitFor();
 try {
   await p.goto(process.env.MDM_URL || "http://127.0.0.1:15173");
-  await p.locator("main > .board").waitFor();
+  await p.locator("main > .dashboard").waitFor();
   await click("표준 조회");
   await p
     .locator(".ag-cell[col-id=wordNm]")
@@ -39,7 +39,7 @@ try {
   await p.locator('[data-check="available"]').waitFor();
   await click("행 추가");
   assert.equal(await p.locator(".valueRow").count(), 3);
-  const add = p.getByRole("button", { name: "신청 추가", exact: true });
+  const add = p.getByRole("button", { name: "신청추가(S)", exact: true });
   for (const [kind, existing, abbr, cross] of [
     ["도메인", "금액", "AMT", "상태코드"],
     ["코드", "상태코드", "STS_CD", "금액"],
@@ -72,6 +72,14 @@ try {
       )
       .waitFor();
     assert.equal(await add.isEnabled(), kind !== "용어");
+    if(kind==="코드"){
+      assert.ok(await short.evaluate(el=>el.readOnly));
+      assert.equal(await p.locator("#engNm").count(),0);
+      await name.fill("상태코드");
+      await p.waitForFunction(()=>document.querySelector("#engAbbrNm")?.value==="STS_CD");
+      assert.ok(await add.isDisabled());
+      continue;
+    }
     if(kind==="용어"){
       assert.ok(await short.evaluate(el=>el.readOnly));
       assert.ok(await p.locator("#engNm").evaluate(el=>el.readOnly));
@@ -109,7 +117,7 @@ try {
   await p.locator("#description").fill("처리 상태를 표현하는 값");
   await p.locator('[data-check="available"]').waitFor();
   assert.equal(
-    await p.getByRole("button", { name: "신청 추가", exact: true }).isEnabled(),
+    await p.getByRole("button", { name: "신청추가(S)", exact: true }).isEnabled(),
     true,
   );
 

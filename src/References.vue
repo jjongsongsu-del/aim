@@ -142,7 +142,7 @@ function apply(e: Entry) {
   if (row.applyType === "NEW") fields.wordNm = name;
   if (row.applyType === "NEW" || !["DOMAIN", "CODE"].includes(kind.value))
     fields.engAbbrNm = e.abbr;
-  if (kind.value === "TERM") {
+  if (kind.value === "TERM" || kind.value === "CODE") {
     delete fields.engNm;
     delete fields.engAbbrNm;
   }

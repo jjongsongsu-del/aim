@@ -63,7 +63,7 @@ const types: Record<string, string> = {
   DELETE: "삭제",
 };
 const eligible = (r: Line) =>
-  compose.value || (props.review ? !!r.myOrderSeq : r.statusCd === "APPLIED");
+  props.review ? !!r.myOrderSeq : session.requestDivisions.includes(r.stdDivCd) && (compose.value || r.statusCd==="APPLIED");
 const scopedHeaders = computed(() =>
   headers.value.filter(
     (h) =>
@@ -171,7 +171,7 @@ async function show(id?: number | string) {
         ? { rows: [] }
         : await session.call("sheets/drafts");
   header.value = data.header;
-  rows.value = data.rows;
+  rows.value = typeof id==="number" ? data.rows : data.rows.filter((r:Line)=>session.requestDivisions.includes(r.stdDivCd));
   saved.value = form?.header;
   title.value = saved.value?.title ?? "";
   note.value = saved.value?.note ?? "";
@@ -181,6 +181,7 @@ async function show(id?: number | string) {
   selected.value = form
     ? form.rows.map((r: Line) => r.reqId)
     : data.selected || [];
+  if(compose.value)selected.value=selected.value.filter(id=>rows.value.some(r=>r.reqId===id));
   if (!form && compose.value) focus.value = visible.value[0];
   if (form?.unavailable)
     message.value =
@@ -468,7 +469,7 @@ function close() {
           <p v-if="!visible.length" class="empty">
             {{
               compose
-                ? "표준 신청에서 작업 후 신청 추가를 누르세요."
+                ? "표준 신청에서 작업 후 신청추가(S)를 누르세요."
                 : "처리할 신청 항목이 없습니다."
             }}
           </p>

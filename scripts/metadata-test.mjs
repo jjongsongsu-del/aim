@@ -85,6 +85,7 @@ try {
   });
   assert.ok(res.ok);
   await p.goto(process.env.MDM_URL || "http://127.0.0.1:15173");
+  await click("표준사전관리");
   await click("메타데이터");
   await dialog.locator(".bar select").selectOption(id);
   await dialog.locator("input[type=file]").setInputFiles({

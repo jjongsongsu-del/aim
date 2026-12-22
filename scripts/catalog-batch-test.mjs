@@ -103,7 +103,7 @@ export async function testCatalogBatch(send, writer, reviewer, url, db) {
           .evaluateAll((nodes) => nodes.map((n) => n.value)),
         ["NEW", "UPDATE", "DELETE"],
       );
-      await click("신청 추가");
+      await click("신청추가(S)");
       await grid
         .first()
         .locator(".result")
@@ -122,7 +122,7 @@ export async function testCatalogBatch(send, writer, reviewer, url, db) {
       await click("검증");
       await p.getByText(/3건 모두 검증/).waitFor();
       await p.screenshot({ path: ".local/batch-" + kind + ".png" });
-      await click("신청 추가");
+      await p.keyboard.press("Control+s");
       await p.getByLabel("신청서 제목").waitFor();
       await p.waitForFunction(
         () =>

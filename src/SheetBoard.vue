@@ -106,6 +106,7 @@ const props = defineProps<{
   review: boolean;
   revision: number;
   initial?: number | string;
+  initialStatus?: string;
 }>();
 const emit = defineEmits<{
   open: [id?: number | string];
@@ -120,7 +121,7 @@ const api = useSession(),
   focus = ref<Line>();
 const query = ref(""),
   filter = ref(""),
-  status = ref(""),
+  status = ref(props.initialStatus || ""),
   page = ref(0),
   err = ref(""),
   loading = ref(false);
@@ -151,7 +152,7 @@ const filtered = computed(() =>
         (status.value === "draft"
           ? !!s.draft
           : !s.draft &&
-            (status.value === "waiting"
+            (status.value === "unretried" ? s.outcomes?.unretried : status.value === "waiting"
               ? (s.outcomes?.progressing ?? s.waiting)
               : status.value === "done"
                 ? !(s.outcomes?.progressing ?? s.waiting)
@@ -230,7 +231,9 @@ const selected = ref<string[]>([]),
   failure = ref("");
 const rows = computed(() =>
   (detail.value?.rows || []).filter(
-    (r) => !metric.value || matches(r, metric.value),
+    (r) => !metric.value || (matches(r, metric.value) &&
+       (status.value!=="unretried"||metric.value!=="unretried"||
+         (api.requestDivisions.includes(r.stdDivCd)&&(!api.standard||api.standard===r.stdDivCd)))),
   ),
 );
 const retrying = ref(false);
@@ -253,7 +256,7 @@ const selectable = computed(
 const eligible = (r: Line) =>
   props.review
     ? pending(r) && !!r.myOrderSeq
-    : r.statusCd === "REJECTED" && !r.retried;
+    : api.requestDivisions.includes(r.stdDivCd) && r.statusCd === "REJECTED" && !r.retried;
 async function submitted(id: number) {
   retrying.value = false;
   retrySaved = false;
@@ -356,7 +359,7 @@ async function decide(reject: boolean) {
   }
 }
 let selection = 0;
-async function select(s?: Sheet, count?: Metric) {
+async function select(s?: Sheet, count: Metric | undefined = status.value==="unretried" ? "unretried" : undefined) {
   metric.value = count;
   const id = ++selection;
   selected.value = [];
@@ -583,6 +586,7 @@ function byKind(k: string) {
           <select v-model="status" aria-label="신청서 상태">
             <option value="">전체 상태</option>
             <option v-if="!review" value="draft">임시저장</option>
+            <option v-if="!review" value="unretried">반려 후 미재신청</option>
             <option value="waiting">결재 진행</option>
             <option value="done">처리 완료</option>
             <option value="rejected">반려 포함</option>

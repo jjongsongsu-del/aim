@@ -224,7 +224,7 @@ try {
       category: "INDIVIDUAL",
       systemNm: "ERP",
       dbNm: "test",
-      tableNm: "SYS_CD",
+      codeSources: [{tableNm:"SYS_CD",columnNm:"CD",codeId:"STATE"},{tableNm:"SYS_CD",columnNm:"CD",codeId:"KIND"}],
       values: [],
     }),
   );

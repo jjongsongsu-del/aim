@@ -78,6 +78,7 @@ class StandardContract {
             d.storage=read(data,"storeFormat",d.storage);d.display=read(data,"displayFormat",d.display);
             d.minimum=read(data,"minVal",d.minimum);d.maximum=read(data,"maxVal",d.maximum);d.unit=read(data,"unit",d.unit);
             d.domainId=read(data,"domainId",d.domainId);d.parentId=read(data,"parentId",d.parentId);
+            if(data.containsKey("codeSources"))d.codeSources=json.convertValue(data,Attributes.class).codeSources;
             d.category=read(data,"codeDivCd",d.category);d.codeType=code(read(data,"codeTypeCd",d.codeType));
             d.personal=yn(data,"personalInfoYn",d.personal);d.encrypt=yn(data,"encryptYn",d.encrypt);
             d.mask=yn(data,"maskingYn",d.mask);d.visible=yn(data,"screenUseYn",d.visible);
@@ -122,6 +123,7 @@ class StandardContract {
             map.put("domainId",w.wordId());map.put("domainNm",w.wordNm());map.put("domainDesc",w.wordDesc());
         }
         if(w.targetTypeCd().equals("CODE")){
+            map.put("codeSources",d.codeSources);
             map.put("codeDomainId",w.wordId());map.put("codeDivCd",d.category);
             map.put("codeTypeCd",switch(d.codeType){case "TREE"->"HIERARCHY";case "MERGE"->"INTEGRATED";default->d.codeType;});
         }

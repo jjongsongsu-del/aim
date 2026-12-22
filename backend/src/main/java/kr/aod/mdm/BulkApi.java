@@ -15,7 +15,7 @@ import static kr.aod.mdm.WordApi.*;
 class BulkApi {
     static final Map<String,List<String>> HEADERS=Map.of(
         "DOMAIN_BATCH",List.of("도메인명","영문약어명","그룹","데이터타입","길이","소수점","설명","구성단어","작업구분"),
-        "CODE_BATCH",List.of("코드명","영문약어명","그룹","데이터타입","길이","코드구분","코드유형","유효값","설명","구성단어","참조코드","시스템","데이터베이스","테이블","소수점","작업구분"),
+        "CODE_BATCH",List.of("코드명","영문약어명","그룹","데이터타입","길이","코드구분","코드유형","유효값","설명","구성단어","참조코드","시스템","데이터베이스","테이블","소수점","작업구분","코드컬럼","코드ID"),
         "TERM_BATCH",List.of("용어명","영문약어명","도메인명","구성단어","설명","작업구분"),
         "WORD_BATCH",List.of("단어명","영문명","영문약어명","분류어여부","설명","작업구분"),
         "WORD",List.of("표준구분","단어명","영문명","영문약어명","분류어여부","설명"),
@@ -62,7 +62,7 @@ class BulkApi {
                     }))guide.createRow(n++).createCell(0).setCellValue(note);
                 if(targetTypeCd.equals("CODE_BATCH"))for(String note:List.of(
                     "유효값은 값=이름 또는 값=이름=상위값으로 작성하고 | 로 구분합니다. 계층 예시 A=본사|B=지사=A",
-                    "참조·통합은 참조코드에 승인 코드명을 쉼표로 구분합니다. 개별은 시스템, 데이터베이스, 테이블을 입력합니다.",
+                    "참조·통합은 참조코드에 승인 코드명을 쉼표로 구분합니다. 개별은 테이블, 코드컬럼, 코드ID를 입력합니다. 여러 건은 각 열을 | 로 구분합니다.",
                     "유효값 입력은 전체 목록 교체입니다. 생략하면 기존 목록이 유지됩니다."))
                     guide.createRow(n++).createCell(0).setCellValue(note);
             }else if(targetTypeCd.equals("WORD_BATCH")){

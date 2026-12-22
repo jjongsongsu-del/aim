@@ -95,7 +95,7 @@ select gen_random_uuid(),gen_random_uuid(),'INST','NEW','APPROVED',name,eng,abbr
       await grid.nth(3).getByLabel("작업구분").inputValue(),
       "DELETE",
     );
-    await click("신청 추가");
+    await click("신청추가(S)");
     await p.getByText(/동사형/).waitFor();
     await p.screenshot({ path: ".local/batch-error.png" });
     const count = async () =>
@@ -118,7 +118,7 @@ select gen_random_uuid(),gen_random_uuid(),'INST','NEW','APPROVED',name,eng,abbr
     await p.getByText(/4건 모두 검증/).waitFor();
     assert.equal(await count(), 0);
     await p.screenshot({ path: ".local/word-batch.png" });
-    await click("신청 추가");
+    await click("신청추가(S)");
     await p.getByLabel("신청서 제목").waitFor();
     await p.waitForFunction(
       () =>

@@ -30,6 +30,7 @@ type Person = {
   display_nm: string;
   dept: string;
   role_cd: string;
+  roles?:string;requests?:string;role_scopes?:string;approvals?:string;reviews?:string;
 };
 type Saved = {
   div: string;
@@ -39,7 +40,7 @@ type Saved = {
   published: string;
   version: number;
 };
-type Env = { people: Person[]; parties: Party[]; flows: Saved[] };
+type Env = { roles:{code:string;name:string}[];people: Person[]; parties: Party[]; flows: Saved[] };
 const props = defineProps<{ env: Env; div: string; kind: string }>();
 const emit = defineEmits<{
   refresh: [value: Env];
@@ -115,12 +116,6 @@ const rules: Record<string, string> = {
   ALL: "전원 동의",
   MAJORITY: "과반 동의",
 };
-const roles: Record<string, string> = {
-  writer: "신청자",
-  reviewer: "승인자",
-  inspector: "검토자",
-  admin: "관리자",
-};
 const yn = { Y: "예", N: "아니요" };
 const choices: Record<string, Record<string, string>> = {
   applyType: { NEW: "신규", UPDATE: "수정", DELETE: "삭제" },
@@ -192,8 +187,8 @@ function togglePreview() {
     category: "COMMON",
     name: "",
     applicant:
-      props.env.people.find((p) => p.role_cd === "writer")?.login || "",
-    dept: props.env.people.find((p) => p.role_cd === "writer")?.dept || "",
+      props.env.people.find((p) => p.requests?.split(",").includes(div.value))?.login || "",
+    dept: props.env.people.find((p) => p.requests?.split(",").includes(div.value))?.dept || "",
   };
   decisions.value = Object.fromEntries(
     steps.value.filter(human).map((s) => [s.id, "APPROVE"]),
@@ -207,7 +202,7 @@ async function simulate() {
   try {
     trail.value = await session.call("settings/flow/simulate", {
       plan: { nodes: steps.value },
-      facts: facts.value,
+      facts: {...facts.value,div:div.value},
       decisions: decisions.value,
     });
   } catch (e) {
@@ -227,7 +222,7 @@ const options = computed(() => [
     type: "USER",
     id: "USER:" + p.login,
     name: p.display_nm + " (" + p.login + ")",
-    info: p.dept + " · " + roles[p.role_cd],
+    info: p.dept + " · " + (props.env.roles.filter(r=>p.roles?.split(',').includes(r.code)).map(r=>r.name).join(', ')||'조회 전용'),
   })),
   ...(props.env.parties || []).map((p) => ({
     type: p.kind,
@@ -235,11 +230,12 @@ const options = computed(() => [
     name: p.name,
     info: p.members.length + "개 배정",
   })),
-  ...Object.entries(roles).map(([id, name]) => ({
+  ...Object.entries({STANDARD_REQUEST:"표준신청",STANDARD_REVIEW:"표준합의",STANDARD_APPROVE:"표준승인"}).map(([id,name])=>({type:"PERMISSION",id:"RIGHT:"+id,name,info:"공통 업무 권한"})),
+  ...props.env.roles.map(({code:id,name}) => ({
     type: "ROLE",
     id: "ROLE:" + id,
     name,
-    info: "기본 역할",
+    info: "업무 역할",
   })),
 ]);
 const tabs: Record<string, string> = {
@@ -261,13 +257,18 @@ const visibleOptions = computed(() =>
         .includes(search.value.toLowerCase()),
   ),
 );
+function candidates(step:Step){
+ const users=members(step.actors)
+ return props.env.people.filter(p=>users.includes(p.login)&&(step.type==="APPROVE"?p.approvals:p.reviews)?.split(',').includes(div.value))
+}
 function members(ids: string[]) {
   const result = new Set<string>();
   function collect(id: string) {
     if (id.startsWith("USER:")) result.add(id.slice(5));
+    else if(id.startsWith("RIGHT:"))props.env.people.filter(p=>id==="RIGHT:STANDARD_REQUEST"?p.requests?.split(",").includes(div.value): (id==="RIGHT:STANDARD_APPROVE"?p.approvals:p.reviews)?.split(",").includes(div.value)).forEach(p=>result.add(p.login));
     else if (id.startsWith("ROLE:"))
       props.env.people
-        .filter((p) => p.role_cd === id.slice(5))
+        .filter((p) => p.role_scopes?.split(",").some(s=>s===id.slice(5)+":*"||s===id.slice(5)+":"+div.value))
         .forEach((p) => result.add(p.login));
     else
       props.env.parties
@@ -1025,7 +1026,7 @@ async function save(action: string) {
                     </div>
                     <small v-if="human(n)"
                       >{{ labels[n.type] }} · {{ rules[n.rule] }} ·
-                      {{ members(n.actors).length }}명</small
+                      {{ candidates(n).length }}명</small
                     >
                     <small
                       v-else-if="n.type === 'BRANCH'"
@@ -1091,7 +1092,7 @@ async function save(action: string) {
                   <option value="">선택 안 함</option>
                   <option
                     v-for="p in env.people.filter(
-                      (p) => p.role_cd === 'writer',
+                      (p) => p.requests?.split(',').includes(div),
                     )"
                     :value="p.login"
                   >
@@ -1151,7 +1152,7 @@ async function save(action: string) {
                     >
                     <p>한 명이라도 반려하면 반려 경로를 따릅니다.</p>
                     <h4>
-                      결재 후보 · OR {{ members(active.actors).length }}명
+                      결재 후보 · OR {{ candidates(active).length }}명
                     </h4>
                   </template>
                   <template v-else>

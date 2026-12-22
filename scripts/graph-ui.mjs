@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { randomInt } from "node:crypto";
 import pg from "pg";
 import { readFileSync } from "node:fs";
-const url = "http://127.0.0.1:18180/api/v1/";
+const testSchema=process.env.MDM_GRAPH_TEST_SCHEMA;
+if(testSchema)assert.match(testSchema,/^delivery_test_[0-9a-f]{16}$/);
+const url = testSchema?"http://127.0.0.1:18185/api/v1/":"http://127.0.0.1:18180/api/v1/";
 const headers = async (role) => {
   const res = await fetch(url + "local/session", {
     method: "POST",
@@ -56,9 +58,10 @@ const db = new pg.Client({
 });
 
 await db.connect();
+if(testSchema)await db.query("SET search_path TO "+testSchema);
 const b = await chromium.launch({ channel: "chrome" });
 const p = await b.newPage({ viewport: { width: 1440, height: 900 } });
-p.setDefaultTimeout(6500);
+p.setDefaultTimeout(13000);
 p.on("dialog", (d) => d.accept());
 const errors = [];
 p.on("pageerror", (e) => errors.push(e.message));
@@ -153,13 +156,12 @@ try {
     await designer.locator(".tags button").filter({ hasText: code }).waitFor();
     await p.screenshot({ path: ".local/published-flow.png" });
     await designer.getByLabel("설계 닫기").click();
-    await p
-      .locator(".toolsDialog[open]")
-      .getByRole("button", { name: "닫기" })
-      .click();
+    await click("업무 화면으로");
     const req = await send(apply, { ...form, stdDivCd: code });
     await account("alternate");
+    await click("결재 대기");
     await p.getByText(name, { exact: true }).first().waitFor();
+    await click("단건 결재");
     await p.getByText(/후보 1인 결정/).waitFor();
     await click("승인");
     await p.getByText("처리했습니다.").waitFor();

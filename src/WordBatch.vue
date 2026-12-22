@@ -8,10 +8,10 @@ import {
   Trash2,
   WandSparkles,
   ListChecks,
-  Send,
   Table2,
 } from "lucide-vue-next";
 import { useSession } from "./session";
+import StageButton from "./StageButton.vue";
 import { useBatch, layouts, parseClipboard, type BatchKind } from "./wordBatch";
 import FieldInput from "./FieldInput.vue";
 const session = useSession(),
@@ -86,14 +86,15 @@ const widths: Record<string, number> = {
 };
 const details = ref(false);
 const extraColumns = computed(() =>
-  layouts[kind.value].slice(2, -1).filter((c) => {
+  layouts[kind.value].slice(2).filter((c) => {
+    if(c==="작업구분")return false;
     if (kind.value !== "CODE" || details.value) return true;
     if (c === "그룹")
       return rows.value.some((r) => r.extra.그룹 && r.extra.그룹 !== "코드");
     if (c === "소수점")
       return rows.value.some((r) => r.extra.소수점 && r.extra.소수점 !== "0");
     if (c === "구성단어") return false;
-    if (["시스템", "데이터베이스", "테이블"].includes(c))
+    if (["시스템", "데이터베이스", "테이블","코드컬럼","코드ID"].includes(c))
       return rows.value.some(
         (r) =>
           r.extra[c] ||
@@ -152,6 +153,7 @@ function change(e: Event) {
 function onPaste(e: ClipboardEvent) {
   if (
     !busy.value &&
+    !document.querySelector(".adminPage") &&
     !document.querySelector("dialog[open]") &&
     (e.target === document.body ||
       (e.target instanceof Element && e.target.closest(".batch,nav")))
@@ -220,7 +222,7 @@ defineExpose({
             :value="division"
             @change="change"
           >
-            <option v-for="(name, code) in session.divisions" :value="code">
+            <option v-for="(name, code) in session.writableDivisions" :value="code">
               {{ name }}
             </option>
           </select></label
@@ -250,16 +252,10 @@ defineExpose({
         >
           <ListChecks />검증
         </button>
-        <button
-          class="primary"
-          :disabled="!selected.length"
-          @click="run(() => stage(false, (id) => emit('staged', id)))"
-        >
-          <Send />신청 추가
-        </button>
+        <StageButton :disabled="busy || !selected.length" @click="run(() => stage(false, (id) => emit('staged', id)))" />
       </div>
       <div class="info">
-        {{ fields.length?'추가 속성은 작업구분 다음 열부터 입력하세요. 복수 선택은 | 로 구분합니다.':help[kind] }} 등록된 항목은 변경으로 분류하며, 폐기는 직접
+        {{ fields.length?'추가 속성은 기본 양식의 마지막 열 다음부터 입력하세요. 복수 선택은 | 로 구분합니다.':help[kind] }} 등록된 항목은 변경으로 분류하며, 폐기는 직접
         지정합니다.
       </div>
       <div class="tools line2">
@@ -549,7 +545,7 @@ defineExpose({
             ? "처리 중…"
             : error ||
               notice ||
-              "신청 추가 시 선택한 행을 검증하고 하나의 신청서로 엽니다."
+              "신청추가(S) 시 선택한 행을 검증하고 하나의 신청서로 엽니다."
         }}</span
         ><span class="right">최대 500행</span>
       </div>

@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { ref, computed } from "vue";
+import { ref, computed, onMounted } from "vue";
 import { Database } from "lucide-vue-next";
 import { useSession } from "./session";
 import { defaults, engine, key, headers } from "./refine";
 import DataTable from "./DataTable.vue";
 const emit = defineEmits<{ saved: [] }>();
+const props=defineProps<{embedded?:boolean}>();
 const session = useSession(),
-  admin = computed(() => session.role === "admin");
+  admin = computed(() => !!props.embedded && session.canAdmin);
 const dialog = ref<HTMLDialogElement>(),
   busy = ref(false),
   message = ref(""),
@@ -47,7 +48,7 @@ const columns = ref<string[][]>([]),
 const keyword = ref(""),
   condition = ref(""),
   table = ref(""),
-  division = ref(session.defaultDivision),
+  division = ref(session.requestDivision),
   page = ref(0);
 const logic = computed(() => engine(rules.value));
 const labels = {
@@ -157,13 +158,14 @@ async function choose(value: string) {
 function leave() {
   return !dirty.value || confirm("저장하지 않은 작업을 닫을까요?");
 }
-defineExpose({open})
+defineExpose({canLeave:()=>!busy.value&&leave()})
+onMounted(()=>{if(props.embedded)open()})
 function open() {
-  dialog.value?.showModal();
+  if(!props.embedded)dialog.value?.showModal();
   run(async () => {
     sources.value = await session.call("meta");
     await choose(sources.value[0]?.id || "");
-    division.value = session.defaultDivision;
+    division.value = session.requestDivision;
   });
 }
 async function register(action: string) {
@@ -361,15 +363,15 @@ async function generate() {
 }
 </script>
 <template>
-  <button v-if="!admin" @click="open"><Database />메타데이터</button>
-  <Teleport to="body"
-    ><dialog
+  <button v-if="!embedded" @click="open"><Database />메타데이터</button>
+  <Teleport to="body" :disabled="embedded"
+    ><component :is="embedded?'div':'dialog'"
       class="metaDialog"
       ref="dialog"
       @cancel.prevent="!busy && leave() && dialog?.close()"
     >
       <div class="bar">
-        <h2>메타데이터 관리</h2>
+        <h2 v-if="!embedded">메타데이터 관리</h2>
         <select
           :value="id"
           :disabled="busy"
@@ -391,7 +393,7 @@ async function generate() {
         ><button
           class="end"
           :disabled="busy"
-          @click="leave() && dialog?.close()"
+          v-if="!embedded" @click="leave() && dialog?.close()"
         >
           닫기
         </button>
@@ -686,7 +688,7 @@ async function generate() {
               aria-label="정련 표준구분"
               @change="session.selectDivision(division)"
             >
-              <option v-for="(v, k) in session.divisions" :value="k">
+              <option v-for="(v, k) in session.writableDivisions" :value="k">
                 {{ v }}
               </option>
             </select>
@@ -718,10 +720,11 @@ async function generate() {
             "
           />
         </template>
-      </fieldset></dialog
+      </fieldset></component
   ></Teleport>
 </template>
 <style scoped lang="scss">
+div.metaDialog{width:100%;height:auto;max-height:none;padding:0;overflow:visible}
 .metaDialog {
   width: min(1320px, 95vw);
   height: min(800px, 90vh);

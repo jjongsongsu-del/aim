@@ -31,6 +31,8 @@ export const layouts = {
     "테이블",
     "소수점",
     "작업구분",
+    "코드컬럼",
+    "코드ID",
   ],
   TERM: ["용어명", "영문약어명", "도메인명", "구성단어", "설명", "작업구분"],
   WORD: ["단어명", "영문명", "영문약어명", "분류어여부", "설명", "작업구분"],
@@ -141,7 +143,7 @@ export function parseClipboard(raw: string) {
 }
 export function useBatch() {
   const session = useSession(),
-    division = ref(session.defaultDivision),
+    division = ref(session.requestDivision),
     kind = ref<BatchKind>("WORD"),
     buckets = ref<Record<BatchKind, Line[]>>({
       WORD: [],

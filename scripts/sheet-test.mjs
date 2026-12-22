@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 export async function testSheets(send, writer, reviewer, alternate) {
+  const baseline=(await send("dashboard",undefined,reviewer)).tasks.pending;
   const add = (resource, wordNm, engAbbrNm, detail = {}) =>
     send("sheets/add/" + resource, {
       wordNm,
@@ -58,6 +59,7 @@ export async function testSheets(send, writer, reviewer, alternate) {
   const click = (name) => p.getByRole("button", { name, exact: true }).click();
   try {
     await p.goto("http://127.0.0.1:18184");
+    await click("표준 신청");
     await click("신청서 작성");
     await p.getByLabel("신청서 제목").fill("정보 표준 신규 등록");
     await p
@@ -101,6 +103,7 @@ export async function testSheets(send, writer, reviewer, alternate) {
       409,
     );
     await p.reload();
+    await p.locator(".taskList button").filter({hasText:"임시저장 신청서"}).filter({hasText:"1건"}).click();
     const board = p.locator("main>.board");
     await board.getByLabel("신청서 상태").selectOption("draft");
     const resume = board.getByRole("button", { name: "이어서 작성" });
@@ -152,6 +155,7 @@ export async function testSheets(send, writer, reviewer, alternate) {
     await p.locator(".board .route .step").nth(1).waitFor();
     await p.screenshot({ path: ".local/board-writer.png" });
     await p.getByLabel("개발 계정 전환").selectOption("reviewer");
+    await p.locator(".taskList button").filter({hasText:"결재 대기"}).filter({hasText:(baseline+1)+"건"}).click();
     await p.locator(".board .items tbody tr").nth(3).waitFor();
     await p.locator(".board .items tbody tr").last().click();
     await p.screenshot({ path: ".local/board-review.png" });
@@ -219,6 +223,7 @@ export async function testSheets(send, writer, reviewer, alternate) {
     try {
       await page.goto("http://127.0.0.1:18184");
       await page.getByLabel("개발 계정 전환").selectOption("reviewer");
+      await page.getByRole("button", {name:"결재 대기",exact:true}).click();
       const board = page.locator("main>.board");
       await board.getByRole("heading", { name: "결재 대기 목록" }).waitFor();
       await board.getByText("#" + sheet, { exact: true }).click();
@@ -271,6 +276,8 @@ export async function testSheets(send, writer, reviewer, alternate) {
     assert.equal(await board.getByText("#" + n, { exact: true }).count(), 0);
   });
   assert.deepEqual(await counts(), [4, 2, 2, 0, 0]);
+  assert.equal((await send("dashboard")).tasks.rejected,2);
+  assert.equal((await send("dashboard",undefined,reviewer)).tasks.pending,baseline);
   assert.equal(await counts(true), undefined);
   assert.equal(
     (await read()).filter((x) => x.statusCd === "REJECTED").length,
@@ -338,6 +345,7 @@ export async function testSheets(send, writer, reviewer, alternate) {
   rp.setDefaultTimeout(9000);
   try {
     await rp.goto("http://127.0.0.1:18184");
+    await rp.getByRole("button", {name:"표준 신청",exact:true}).click();
     const board = rp.locator("main>.board");
     await board.getByText("#" + n, { exact: true }).click();
     const button = (name) => rp.getByRole("button", { name, exact: true });
@@ -376,6 +384,7 @@ export async function testSheets(send, writer, reviewer, alternate) {
     await send("sheets/retry-draft", saved, writer, 409);
     assert.equal((await send("sheets")).length, 1);
     await rp.reload();
+    await button("표준 신청").click();
     await board.getByText("#" + n, { exact: true }).click();
     await button("재신청 이어서 작성").waitFor();
     assert.equal(await board.locator(".items tbody input:checked").count(), 2);
@@ -391,6 +400,7 @@ export async function testSheets(send, writer, reviewer, alternate) {
     });
     const showDrafts = async () => {
       await rp.reload();
+      await button("표준 신청").click();
       await board.getByLabel("신청서 상태").selectOption("draft");
       const table = board.getByRole("table", { name: "신청서 목록" });
       await table.getByText("일반 신청", { exact: true }).waitFor();
@@ -604,6 +614,7 @@ export async function testSheets(send, writer, reviewer, alternate) {
     });
     w.setDefaultTimeout(10000);
     await w.goto("http://127.0.0.1:18184");
+    await w.getByRole("button", {name:"표준 신청",exact:true}).click();
     const board = w.locator("main>.board");
     await board.getByText("#" + n, { exact: true }).click();
     await board.locator(".items tbody tr").filter({ hasText: "용어" }).click();
@@ -683,6 +694,7 @@ export async function testSheets(send, writer, reviewer, alternate) {
     const page = await view.newPage({ viewport: { width: 1440, height: 900 } });
     page.setDefaultTimeout(9000);
     await page.goto("http://127.0.0.1:18184");
+    await page.getByRole("button", {name:"표준 신청",exact:true}).click();
     const board = page.locator("main>.board");
     await board.getByText("#" + firstSheet, { exact: true }).click();
     await board.getByRole("button", { name: "전체 이력", exact: true }).click();
@@ -763,6 +775,7 @@ export async function testSheets(send, writer, reviewer, alternate) {
   mp.setDefaultTimeout(8000);
   try {
     await mp.goto("http://127.0.0.1:18184");
+    await mp.getByRole("button", {name:"표준 신청",exact:true}).click();
     const board = mp.locator("main>.board");
     const entry = board
       .getByRole("table", { name: "신청서 목록" })
@@ -840,6 +853,7 @@ export async function testSheets(send, writer, reviewer, alternate) {
     });
     page.setDefaultTimeout(9000);
     await page.goto("http://127.0.0.1:18184");
+    await page.getByRole("button", {name:"표준 신청",exact:true}).click();
     const board = page.locator("main>.board");
     await board.getByText("#" + originalSheet, { exact: true }).click();
     await board.getByRole("button", { name: "신청서 전체 이력" }).click();
@@ -922,6 +936,7 @@ export async function testSheets(send, writer, reviewer, alternate) {
   jp.on("dialog", (d) => d.accept());
   try {
     await jp.goto("http://127.0.0.1:18184");
+    await jp.getByRole("button", {name:"표준 신청",exact:true}).click();
     const board = jp.locator("main>.board");
     const entry = board
       .getByRole("table", { name: "신청서 목록" })
@@ -959,6 +974,7 @@ export async function testSheets(send, writer, reviewer, alternate) {
     await modal.getByRole("button", { name: "재신청 닫기" }).click();
     await modal.waitFor({ state: "hidden" });
     await jp.reload();
+    await jp.getByRole("button",{name:"표준 신청",exact:true}).click();
     await metric.click();
     await board.getByRole("button", { name: "재신청 이어서 작성" }).waitFor();
     assert.equal(await items.locator("tbody input:checked").count(), 2);
@@ -1015,6 +1031,7 @@ export async function testSheets(send, writer, reviewer, alternate) {
   fp.setDefaultTimeout(9000);
   try {
     await fp.goto("http://127.0.0.1:18184");
+    await fp.getByRole("button", {name:"표준 신청",exact:true}).click();
     const board = fp.locator("main>.board");
     await board.getByText("#" + leftId, { exact: true }).click();
     await board.getByRole("button", { name: "신청서 전체 이력" }).click();

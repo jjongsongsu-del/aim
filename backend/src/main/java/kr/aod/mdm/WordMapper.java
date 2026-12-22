@@ -31,6 +31,10 @@ interface WordMapper {
           AND (#{status}='STAGED') = (REQ_ID IN (
         """ + STAGED_IDS + """
           ))))
+        AND (#{initial}='' OR
+          CASE WHEN ascii(WORD_NM) BETWEEN 44032 AND 55203
+            THEN substr('ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ',1+(ascii(WORD_NM)-44032)/588,1)
+            ELSE upper(left(WORD_NM,1)) END = upper(#{initial}))
         AND (strpos(lower(WORD_NM),lower(#{q}))>0 OR strpos(lower(ENG_NM),lower(#{q}))>0
           OR strpos(lower(WORD_DESC),lower(#{q}))>0 OR strpos(lower(DETAIL->>'groupNm'),lower(#{q}))>0
           OR strpos(lower(DETAIL->>'infoType'),lower(#{q}))>0
@@ -40,9 +44,9 @@ interface WordMapper {
           OR strpos(lower(ENG_ABBR_NM),lower(#{q}))>0)
         """;
     @Select(SELECT + FILTER + " ORDER BY CASE WHEN #{view}='history' THEN COALESCE(PROCESSED_DTM,APPLY_DTM) ELSE APPLY_DTM END DESC, REQ_ID LIMIT #{size} OFFSET #{offset}")
-    List<Word> list(String view,String user,String id,String div,String status,String target,String groupFilter,String category,String q,int size,long offset);
+    List<Word> list(String view,String user,String id,String div,String status,String target,String groupFilter,String category,String initial,String q,int size,long offset);
     @Select("SELECT count(*) FROM TBED_WORD_REQUEST " + FILTER)
-    long count(String view,String user,String id,String div,String status,String target,String groupFilter,String category,String q);
+    long count(String view,String user,String id,String div,String status,String target,String groupFilter,String category,String initial,String q);
     @Select(SELECT+" WHERE WORD_ID=CAST(#{id} AS uuid) AND CURRENT_YN")
     Word current(String id);
     @Select(SELECT+" WHERE APPLICANT=#{user} AND STATUS_CD='TEMP' ORDER BY APPLY_DTM DESC")

@@ -95,6 +95,18 @@ header {
   color: #203968;
   gap: 8px;
 }
+.workNav {
+  display:flex; gap:6px; align-items:center;
+  background:white; padding:5px 20px; border-bottom:1px solid #dce4ef;
+  button { color:#54667f; border:none; height:31px; font-size:14px; }
+  button.on { background:#eaf1ff; color:#2657c3; }
+}
+.workNav ~ main section { height:calc(100vh - 198px); }
+.workNav ~ main > .board { height:calc(100vh - 134px); }
+@media(max-height:910px){
+  .workNav ~ main section { height:calc(100vh - 168px); }
+  .workNav ~ main > .board { height:calc(100vh - 115px); }
+}
 nav {
   height: 100%;
   margin-left: 4px;
@@ -202,6 +214,28 @@ h2 svg,
 }
 .end {
   margin-left: auto;
+}
+.initials, .initials span {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.initials {
+  margin: -4px 0 14px;
+  gap: 5px 10px;
+  button {
+    height: 22px;
+    min-width: 21px;
+    padding: 0 4px;
+    background: #f5f7fc;
+    border: 1px solid #e1e7f1;
+    border-radius: 6px;
+    color: #42546d;
+    font-size: 12px;
+    &:hover { border-color: $blue; color: $blue; }
+    &[aria-pressed="true"] { background: $blue; border-color: $blue; color: white; }
+  }
+  > button { padding: 0 8px; }
 }
 .filters {
   margin-bottom: 16px;
@@ -459,6 +493,23 @@ dd {
 @media (max-width: 1370px) {
   header .dev, header .role span { display: none; }
   nav { margin-right: auto; }
+}
+header.compactNav nav {
+  min-width: 0;
+  overflow-x: auto;
+  margin-right: auto;
+}
+@media (max-width: 1610px) {
+  header.compactNav { gap: 10px; padding-inline: 14px; }
+  header.compactNav nav button { padding-inline: 7px; gap: 5px; font-size: 14px; }
+  header.compactNav .dev { display: none; }
+}
+@media (max-width: 1460px) {
+  header.compactNav .role span { display: none; }
+}
+@media (max-width: 1280px) {
+  header.compactNav .role, header.compactNav nav button svg { display: none; }
+  header.compactNav nav button { padding-inline: 6px; }
 }
 @media (max-width: 1300px) {
   main {

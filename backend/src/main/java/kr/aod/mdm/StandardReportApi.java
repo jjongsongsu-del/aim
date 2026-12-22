@@ -52,6 +52,7 @@ class StandardReportApi {
         AND NOT EXISTS (SELECT 1 FROM used WHERE ref=w.word_id::text)
         AND coalesce(detail->'usages','[]') IN ('[]'::jsonb,'null'::jsonb)
         AND coalesce(detail->>'tableNm','')=''
+        AND coalesce(detail->'codeSources','[]') IN ('[]'::jsonb,'null'::jsonb)
         """;
     private static final String CURRENT="""
         WITH live AS (

@@ -53,8 +53,9 @@ const mail = smtp((s) => {
     }
   });
 });
-const url = "http://127.0.0.1:18184/api/v1/";
-if (await fetch(url + "mode").catch(() => null)) throw Error("18184 in use");
+const port = process.argv.includes("--graph-ui") ? 18185 : 18184;
+const url = "http://127.0.0.1:"+port+"/api/v1/";
+if (await fetch(url + "mode").catch(() => null)) throw Error(port+" in use");
 const schema = "delivery_test_" + randomBytes(8).toString("hex"),
   password = readFileSync(".local/pg-app", "utf8");
 const db = new pg.Client({
@@ -77,7 +78,7 @@ try {
       "-jar",
       "backend/build/libs/mdm.jar",
       "--spring.profiles.active=local",
-      "--server.port=18184",
+      "--server.port="+port,
       "--spring.datasource.url=jdbc:postgresql://127.0.0.1:15438/mdm?currentSchema=" +
         schema,
       "--spring.flyway.default-schema=" + schema,
@@ -132,7 +133,19 @@ try {
     assert.equal(res.status, status, path + " " + text.slice(0, 200));
     return text ? JSON.parse(text).data : null;
   }
-  if(process.argv.includes("--custom-fields")){
+  if(process.argv.includes("--graph-ui")){
+    process.env.MDM_GRAPH_TEST_SCHEMA=schema;
+    process.env.MDM_URL=new URL("/",url).href;
+    await import("./graph-ui.mjs");
+    await (await import("./admin-access-test.mjs")).testAccess(send,writer,reviewer,await headers("admin"),url);
+  } else if(process.argv.includes("--catalog-entry")){
+    await (await import("./catalog-entry-test.mjs")).testCatalogEntry(send,writer,url,db,reviewer);
+    await (await import("./term-split-test.mjs")).testTermSplit(send,await headers("admin"),url,db);
+  } else if(process.argv.includes("--dashboard")){
+    await (await import("./dashboard-test.mjs")).testDashboard(send,writer,reviewer,await headers("admin"),url,db);
+  } else if(process.argv.includes("--admin-access")){
+    await (await import("./admin-access-test.mjs")).testAccess(send,writer,reviewer,await headers("admin"),url);
+  } else if(process.argv.includes("--custom-fields")){
     await (await import("./custom-fields-test.mjs")).testFields(send,writer,reviewer,await headers("admin"),url,db);
   } else if(process.argv.includes("--standard-reports")){
     await (await import("./standard-reports-test.mjs")).testReports(send,writer,url,db);

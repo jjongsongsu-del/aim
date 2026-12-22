@@ -32,7 +32,15 @@ class WordBatchApi {
         for(var f:api.fields().active(kind))header.add(f.head());
         return ok(readExcel(file,header));
     }
+    @PostMapping("/code-values/preview")
+    Object codeValues(Principal u,@RequestParam MultipartFile file){
+        flow.require(u,"writer");
+        return ok(readExcel(file,List.of("유효값","유효값명","순서","설명","시작일","종료일","상위 유효값"),true));
+    }
     static List<List<String>> readExcel(MultipartFile file,List<String> header){
+        return readExcel(file,header,false);
+    }
+    private static List<List<String>> readExcel(MultipartFile file,List<String> header,boolean codeValues){
         check(file.getSize()<=10485760 && trim(file.getOriginalFilename()).toLowerCase(Locale.ROOT).matches(".*[.]xlsx?"),"10MB 이하의 xls 또는 xlsx 파일을 선택하세요.");
         var rows=new ArrayList<List<String>>();
         try(var in=file.getInputStream();var book=WorkbookFactory.create(in)){
@@ -41,16 +49,20 @@ class WordBatchApi {
             check(sheet.getRow(0)!=null,"양식 머리글을 확인하세요.");
             for(var row:sheet){
                 var values=new ArrayList<String>();
-                check(row.getLastCellNum()<=header.size()+1,"열 수가 양식보다 많습니다.");
-                for(int i=0;i<=header.size();i++){
+                int columns=header.size()+(codeValues?0:1);
+                check(row.getLastCellNum()<=columns,"열 수가 양식보다 많습니다.");
+                for(int i=0;i<columns;i++){
                     var cell=row.getCell(i);
                     check(cell==null||cell.getCellType()!=CellType.FORMULA,(row.getRowNum()+1)+"행에 수식이 있습니다. 값으로 붙여넣으세요.");
-                    values.add(fmt.formatCellValue(cell).strip());
+                    if(codeValues&&cell!=null&&cell.getCellType()==CellType.NUMERIC&&DateUtil.isCellDateFormatted(cell))
+                        values.add(cell.getLocalDateTimeCellValue().toLocalDate().toString());
+                    else values.add(fmt.formatCellValue(cell).strip());
                 }
                 if(values.stream().allMatch(String::isBlank))continue;
                 check(rows.size()<=500,"한 번에 500행까지 입력할 수 있습니다.");
                 rows.add(values);
             }
+            if(codeValues)return rows;
             check(!rows.isEmpty()&&rows.getFirst().stream().anyMatch(h->h.replace(" ","").replace("*","").replace("(필수)","").equals(header.getFirst())),header.getFirst()+" 열이 포함된 양식을 사용하세요.");
         }catch(Invalid e){throw e;}
         catch(Exception e){throw new Invalid(400,"IF1001","올바른 Excel 통합 문서를 선택하세요.");}
@@ -60,6 +72,7 @@ class WordBatchApi {
     @PostMapping("/{resource:words|domains|codes|terms}/lookup")
     Object lookup(Principal u,@PathVariable String resource,@RequestBody Search input){
         flow.require(u,"writer");
+        flow.requireDivision(u,input.stdDivCd);
         check(input.names!=null&&input.names.size()<=500,"항목은 최대 500행입니다.");
         var names=input.names.stream().map(WordApi::trim).filter(n->!n.isEmpty()&&n.length()<=100).distinct().toList();
         if(names.isEmpty())return ok(List.of());
@@ -74,6 +87,7 @@ class WordBatchApi {
     }
     private void require(Principal u,Batch batch){
         flow.require(u,"writer");
+        flow.requireDivision(u,batch.stdDivCd);
         check(batch.rows!=null&&!batch.rows.isEmpty()&&batch.rows.size()<=500&&batch.rows.stream().noneMatch(Objects::isNull),"작업할 항목을 1~500건 선택하세요.");
     }
     @PostMapping("/words/generate")

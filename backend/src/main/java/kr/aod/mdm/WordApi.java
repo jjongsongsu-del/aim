@@ -48,7 +48,7 @@ class WordApi {
     Object list(Principal u,jakarta.servlet.http.HttpServletRequest request,@PathVariable(required=false) String resource,
             @PathVariable(required=false) String id,
             @RequestParam(defaultValue="") String targetTypeCd,@RequestParam(defaultValue="") String groupFilter,@RequestParam(defaultValue="") String stdDivCd,
-            @RequestParam(defaultValue="") String statusCd,@RequestParam(defaultValue="") String keyword,
+            @RequestParam(defaultValue="") String statusCd,@RequestParam(defaultValue="") String keyword,@RequestParam(defaultValue="") String initial,
             @RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="20") int size){
         String uri=request.getRequestURI();
         String view=uri.substring(uri.lastIndexOf('/')+1);
@@ -74,9 +74,9 @@ class WordApi {
         String category=Objects.toString(request.getParameter("codeDivCd"),"");
         if(request.getParameter("domainGrpNm")!=null)groupFilter=request.getParameter("domainGrpNm");
         if(request.getParameter("codeTypeCd")!=null)groupFilter=StandardContract.code(request.getParameter("codeTypeCd"));
-        long count=db.count(view,u.getName(),trim(id),stdDivCd,statusCd,targetTypeCd,groupFilter,category,keyword);
+        long count=db.count(view,u.getName(),trim(id),stdDivCd,statusCd,targetTypeCd,groupFilter,category,initial,keyword);
         if(view.equals("history")&&count==0)throw new Invalid(404,"CMN0001","변경 이력 대상을 찾을 수 없습니다.");
-        var rows=db.list(view,u.getName(),trim(id),stdDivCd,statusCd,targetTypeCd,groupFilter,category,keyword,size,(long)page*size);
+        var rows=db.list(view,u.getName(),trim(id),stdDivCd,statusCd,targetTypeCd,groupFilter,category,initial,keyword,size,(long)page*size);
         return ok(Map.of("content",contract.page(rows,view.equals("history"),u.getName()),"totalElements",count,"totalPages",(count+size-1)/size));
     }
     @GetMapping("/standard/{resource:words|domains|terms|codes|aliases}/{id}")
@@ -136,22 +136,38 @@ class WordApi {
         };
         throw new Invalid(400,key,rules.message(match));
     }
+    private Catalog entryCatalog(String kind,String div,String state,Principal u){
+        var catalog=new Catalog(kind.equals("WORD")?List.of():db.catalog(div));
+        if(state.equals("TEMP")&&!kind.equals("WORD"))for(var r:db.drafts(u.getName()))
+            if(div.equals(r.stdDivCd())&&"NEW".equals(r.applyType()))catalog.entries.put(r.wordId(),r);
+        return catalog;
+    }
     private Object saveItem(Principal u,Form f,Catalog overlay,boolean stage){
         flow.require(u,"writer");
         String state=trim(f.statusCd),type=trim(f.applyType),div=trim(f.stdDivCd),flag=trim(f.classYn);
         check(Set.of("NEW","UPDATE","DELETE").contains(type)&&Set.of("TEMP","APPLIED").contains(state)
             &&flow.jdbc().queryForObject("SELECT EXISTS(SELECT 1 FROM tbst_division WHERE code=?)",Boolean.class,div)&&Set.of("Y","N").contains(flag),"신청 구분을 확인하세요.");
+        flow.requireDivision(u,div);
         String kind=f.targetTypeCd==null?"WORD":f.targetTypeCd;
         String namespace=Catalog.namespace(kind);
         Attributes detail=f.detail==null?new Attributes():f.detail;
         if(kind.equals("DOMAIN")||kind.equals("CODE")) detail.infoType=detail.format(trim(f.wordNm));
         if(!kind.equals("WORD"))flag="N";
         Word draft=f.reqId==null?null:found(db.lock(f.reqId.toString()));
+        if(draft!=null)flow.requireDivision(u,draft.stdDivCd());
         if(draft!=null)fresh(draft.statusCd().equals("TEMP") && draft.applicant().equals(u.getName())
             && kind.equals(draft.targetTypeCd()) && type.equals(draft.applyType()));
         String id=draft==null?UUID.randomUUID().toString():draft.reqId();
         String wordId=draft==null?UUID.randomUUID().toString():draft.wordId();
         String name=trim(f.wordNm),eng=trim(f.engNm),abbr=trim(f.engAbbrNm),desc=trim(f.wordDesc),base=null;
+        Catalog prepared=overlay;
+        if(kind.equals("CODE")&&type.equals("NEW")){
+            eng="";
+            if(detail.parts!=null&&!detail.parts.isEmpty()){
+                if(prepared==null)prepared=entryCatalog(kind,div,state,u);
+                abbr=prepared.parts(name,detail.parts).stream().map(Word::engAbbrNm).collect(java.util.stream.Collectors.joining("_"));
+            }
+        }
         Attributes prior=draft==null?null:draft.detail();
         if(!type.equals("NEW")){
             check(f.refWordId!=null && f.baseId!=null,"원본 단어를 선택하세요.");
@@ -200,9 +216,7 @@ class WordApi {
                 rules.validate(item);
                 checkConflict(item);
             }
-            Catalog catalog=overlay!=null?overlay:new Catalog(kind.equals("WORD")?List.of():db.catalog(div));
-            if(!submit&&overlay==null&&!kind.equals("WORD"))for(var r:db.drafts(u.getName()))
-                if(div.equals(r.stdDivCd())&&"NEW".equals(r.applyType()))catalog.entries.put(r.wordId(),r);
+            Catalog catalog=prepared!=null?prepared:entryCatalog(kind,div,state,u);
             if(kind.equals("TERM")&&detail.parts!=null){
                 eng=detail.parts.stream().map(catalog.entries::get).filter(Objects::nonNull)
                     .filter(w->"WORD".equals(w.targetTypeCd())).map(Word::engNm)
@@ -210,7 +224,7 @@ class WordApi {
             }
             if(kind.equals("TERM")&&(submit||!trim(detail.domainId).isEmpty()&&catalog.entries.containsKey(detail.domainId)))detail.infoType=catalog.require(detail.domainId,"DOMAIN","CODE").detail().infoType;
             item=new Word(id,wordId,div,type,state,name,eng,abbr,flag,desc,u.getName(),null,null,null,null,base,kind,detail.json());
-            if(submit || !kind.equals("TERM"))catalog.validate(item,submit);
+            if(submit || !kind.equals("TERM"))catalog.validate(item,submit || stage && kind.equals("CODE") && overlay==null);
             else check(!name.isBlank()&&name.length()<=100&&abbr.length()<=30&&eng.length()<=160&&desc.length()<=2000&&detail.parts!=null&&detail.usages!=null,"임시저장 항목을 확인하세요.");
             if(submit&&type.equals("UPDATE")){
                 var old=found(db.current(wordId));
@@ -239,6 +253,7 @@ class WordApi {
         if(withdraw)flow.require(u,"writer");else flow.requireReviewer(u);
         Word w=db.lock(id.toString());
         if(w==null)throw new Invalid(404,"A0002","신청 건을 찾을 수 없습니다.");
+        if(withdraw)flow.requireDivision(u,w.stdDivCd());
         fresh((w.statusCd().equals("APPLIED")||(!withdraw&&w.statusCd().equals("IN_REVIEW"))) && withdraw==w.applicant().equals(u.getName()));
         String reason=null;
         if(action.equals("REJECT")){
@@ -289,6 +304,11 @@ class WordApi {
         check(data.headers.size()<=32&&data.rows.size()<=10000,"내보내기는 32열, 1만 행까지 가능합니다.");
         try(var book=new XSSFWorkbook();var out=new ByteArrayOutputStream()){
             var sheet=book.createSheet("표준관리");
+            if(!data.headers.isEmpty()&&"유효값".equals(data.headers.getFirst())){
+                var text=book.createCellStyle();
+                text.setDataFormat(book.createDataFormat().getFormat("@"));
+                for(int i=0;i<data.headers.size();i++)sheet.setDefaultColumnStyle(i,text);
+            }
             int n=0;
             for(var cells:java.util.stream.Stream.concat(java.util.stream.Stream.of(data.headers),data.rows.stream()).toList()){
                 check(cells.size()==data.headers.size(),"열 개수를 확인하세요.");
@@ -305,16 +325,16 @@ class WordApi {
 
     @GetMapping("/export/{view}")
     ResponseEntity<byte[]> export(Principal u,@PathVariable String view,@RequestParam(defaultValue="") String stdDivCd,
-        @RequestParam(defaultValue="") String keyword,@RequestParam(defaultValue="") String statusCd,@RequestParam(defaultValue="") String targetTypeCd,@RequestParam(defaultValue="") String groupFilter,@RequestParam(defaultValue="") String category) throws IOException {
+        @RequestParam(defaultValue="") String keyword,@RequestParam(defaultValue="") String initial,@RequestParam(defaultValue="") String statusCd,@RequestParam(defaultValue="") String targetTypeCd,@RequestParam(defaultValue="") String groupFilter,@RequestParam(defaultValue="") String category) throws IOException {
         check(Set.of("words","requests","pending").contains(view),"내보내기 대상을 확인하세요.");
         if(view.equals("pending"))flow.requireReviewer(u);
-        var data=db.list(view,u.getName(),"",stdDivCd,statusCd,targetTypeCd,groupFilter,category,keyword,10001,0);
+        var data=db.list(view,u.getName(),"",stdDivCd,statusCd,targetTypeCd,groupFilter,category,initial,keyword,10001,0);
         check(data.size()<=10000,"검색 조건을 좁혀 1만 건 이하로 내려받으세요.");
         try(var book=new XSSFWorkbook();var out=new ByteArrayOutputStream()){
             var sheet=book.createSheet("표준관리");
             int i=0;
             var header=sheet.createRow(0);
-            for(String title:List.of("표준구분","표준대상","항목명","영문명","영문약어명","분류어","설명","상태","신청일시")){
+            for(String title:List.of("표준구분","표준대상","TERM".equals(targetTypeCd)?"용어명":"WORD".equals(targetTypeCd)?"단어명":"항목명","영문명","영문약어명","분류어 여부","설명","상태","신청일시")){
                 sheet.setColumnWidth(i,5500);header.createCell(i++).setCellValue(title);
             }
             var fields=new LinkedHashMap<String,List<CustomFields.Field>>();
