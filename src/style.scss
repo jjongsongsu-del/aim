@@ -97,8 +97,8 @@ header {
 }
 nav {
   height: 100%;
-  margin-left: 20px;
-  gap: 14px;
+  margin-left: 4px;
+  gap: 4px;
 }
 nav button,
 .tabs button,
@@ -111,7 +111,7 @@ nav button,
 nav button {
   height: 100%;
   border-bottom: 3px solid transparent;
-  padding: 3px 18px 0;
+  padding: 3px 10px 0;
   font-size: 15px;
   gap: 10px;
 }
@@ -127,6 +127,7 @@ h2 svg {
   height: 19px !important;
 }
 .dev {
+  white-space: nowrap;
   margin-left: auto;
   color: #617089;
   font-size: 12px;
@@ -450,6 +451,14 @@ dd {
 .reason {
   overflow-wrap: anywhere;
   padding: 10px;
+}
+@media (max-width: 1520px) {
+  header { gap: 10px; padding: 0 14px; }
+  nav button { padding: 3px 7px 0; gap: 5px; font-size: 14px; }
+}
+@media (max-width: 1370px) {
+  header .dev, header .role span { display: none; }
+  nav { margin-right: auto; }
 }
 @media (max-width: 1300px) {
   main {

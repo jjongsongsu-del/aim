@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from "vue";
-import { Bell, Settings, LogOut } from "lucide-vue-next";
+import { Bell, LogOut } from "lucide-vue-next";
+import FieldManager from "./FieldManager.vue";
+const manager=ref<InstanceType<typeof FieldManager>>();
 import { useSession } from "./session";
 import DeliveryPanel from "./DeliveryPanel.vue";
 import WordPolicies from "./WordPolicies.vue";
@@ -8,7 +10,7 @@ import References from "./References.vue";
 import FlowDesigner from "./FlowDesigner.vue";
 import { kinds } from "./catalog";
 const session = useSession();
-const emit = defineEmits<{ switch: [login: string]; logout: [] }>();
+const emit = defineEmits<{ switch: [login: string]; logout: []; database: []; metadata: [] }>();
 const settings = ref<HTMLDialogElement>(),
   inbox = ref<HTMLDialogElement>(),
   message = ref(""),
@@ -25,6 +27,7 @@ const tabs = [
   "발송 관리",
   "단어사전 기준",
   "참조사전",
+  "사용자정의속성관리",
 ];
 const tab = ref(tabs[0]);
 const route = ref({
@@ -86,10 +89,29 @@ async function read() {
   await session.call("notices/read", {});
   await refresh();
 }
+defineExpose({config});
+function leaveManager(){return manager.value?.leave()??true}
+function selectTab(t:string){
+  if(t!==tab.value&&!leaveManager())return;
+  if(t===tabs[0]&&route.value.div!==session.defaultDivision){
+    route.value.div=session.defaultDivision;
+    changeRoute();
+  }
+  tab.value=t;
+  message.value="";
+}
+function closeSettings(){
+  if(!leaveManager())return false;
+  settings.value?.close();
+  return true;
+}
 async function config() {
+  if(session.role!=="admin")return;
   tab.value = tabs[0];
   message.value = "";
-  env.value = await session.call("settings");
+  const [envData,schemas]=await Promise.all([session.call("settings"),session.call("custom-fields/STANDARD")]);
+  env.value = envData;
+  session.schemas=schemas;
   route.value.div = session.defaultDivision;
   changeRoute();
   settings.value?.showModal();
@@ -122,9 +144,6 @@ const roles = {
 <template>
   <button title="알림" @click="showInbox">
     <Bell />알림 {{ count || "" }}
-  </button>
-  <button v-if="session.role === 'admin'" @click="config">
-    <Settings />환경설정
   </button>
   <select
     v-if="session.local"
@@ -160,28 +179,24 @@ const roles = {
   </dialog>
   <dialog
     ref="settings"
+    @cancel.prevent="closeSettings"
     class="toolsDialog"
-    :style="{ width: tab === tabs[7] ? 'min(1100px, 94vw)' : 'min(1040px, 94vw)' }"
+    style="width:min(1250px, 96vw)"
   >
     <div class="bar">
-      <h2>표준관리 환경설정</h2>
-      <button class="end" @click="settings?.close()">닫기</button>
+      <h2>관리자</h2>
+      <button class="end" @click="closeSettings">닫기</button>
     </div>
-    <div class="tabs">
+    <div class="tabs adminTabs">
       <button
         v-for="t in tabs"
         :class="{ on: tab === t }"
-        @click="
-          if (t === tabs[0] && route.div !== session.defaultDivision) {
-            route.div = session.defaultDivision;
-            changeRoute();
-          }
-          tab = t;
-          message = '';
-        "
+        @click="selectTab(t)"
       >
         {{ t }}
       </button>
+      <button @click="closeSettings()&&emit('metadata')">메타데이터</button>
+      <button @click="closeSettings()&&emit('database')">데이터베이스</button>
     </div>
     <fieldset :disabled="pending">
       <template v-if="tab === tabs[0]">
@@ -347,6 +362,9 @@ const roles = {
         </div>
         <button @click="save('source', source)">원본 등록</button>
       </template>
+      <FieldManager v-else-if="tab === tabs[8]" ref="manager" module="STANDARD"
+        :targets="{WORD:'단어',TERM:'용어',DOMAIN:'도메인',CODE:'코드'}" :schemas="session.schemas"
+        @saved="(k,schema)=>session.schemas[k]=schema"/>
       <WordPolicies v-else-if="tab === tabs[6]" />
       <References v-else-if="tab === tabs[7]" />
       <DeliveryPanel v-else-if="tab === tabs[5]" />
@@ -376,3 +394,7 @@ const roles = {
     </fieldset>
   </dialog>
 </template>
+<style scoped>
+.adminTabs{height:auto;flex-wrap:wrap;gap:2px}
+.adminTabs button{padding:0 10px}
+</style>

@@ -36,7 +36,10 @@ class BulkApi {
             var style=wb.createCellStyle();
             var font=wb.createFont();font.setBold(true);font.setColor(IndexedColors.WHITE.getIndex());
             style.setFont(font);style.setFillForegroundColor(IndexedColors.ROYAL_BLUE.getIndex());style.setFillPattern(FillPatternType.SOLID_FOREGROUND);
-            int col=0;for(var name:HEADERS.get(targetTypeCd)){
+            var custom=api.fields().active(targetTypeCd.replace("_BATCH",""));
+            var headers=new ArrayList<>(HEADERS.get(targetTypeCd));
+            for(var f:custom)headers.add(f.head());
+            int col=0;for(var name:headers){
                 var cell=row.createCell(col);cell.setCellValue(name);cell.setCellStyle(style);
                 sheet.setColumnWidth(col++,5600);
             }
@@ -79,6 +82,14 @@ class BulkApi {
                 default->"필수 예시 · 기관표준 | 상태코드 | STS_CD | 상태코드 | 상태,코드 | 처리 상태 구분";
             });
             }
+            var format=wb.createCellStyle();
+            format.setDataFormat(wb.createDataFormat().getFormat("@"));
+            for(int idx=0;idx<custom.size();idx++){
+                var f=custom.get(idx);
+                sheet.setDefaultColumnStyle(HEADERS.get(targetTypeCd).size()+idx,format);
+                guide.createRow(n++).createCell(0).setCellValue(f.head()+" · "+(f.required()?"필수":"선택")+" · "+
+                    (f.options().isEmpty()?f.maxLength()+"자 이내":(f.multi()?"복수 선택은 | 로 구분 · ":"하나 선택 · ")+String.join(", ",f.options()))+" "+f.hint());
+            }
             guide.setColumnWidth(0,26000);wb.write(out);
             return ResponseEntity.ok().header("Content-Disposition","attachment; filename=\"template_"+targetTypeCd+".xlsx\"")
                 .contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")).body(out.toByteArray());
@@ -113,8 +124,10 @@ class BulkApi {
         api.workflow().require(user,"writer");
         if(file.getSize()>10485760)throw new Invalid(400,"IF1002","최대 10MB까지 가능합니다.");
         if(!trim(file.getOriginalFilename()).toLowerCase().matches(".*[.]xlsx?"))throw new Invalid(400,"IF1001","xls 또는 xlsx 파일을 선택하세요.");
-        var header=HEADERS.get(targetTypeCd);
-        check(header!=null&&!targetTypeCd.endsWith("_BATCH"),"단어·도메인·용어만 지원합니다.");
+        check(HEADERS.containsKey(targetTypeCd)&&!targetTypeCd.endsWith("_BATCH"),"단어·도메인·용어만 지원합니다.");
+        var header=new ArrayList<>(HEADERS.get(targetTypeCd));
+        var custom=api.fields().active(targetTypeCd);
+        for(var f:custom)header.add(f.head());
         var errors=new ArrayList<Map<String,Object>>();
         var ids=new ArrayList<String>();
         try(var in=file.getInputStream();var wb=WorkbookFactory.create(in)){
@@ -130,6 +143,9 @@ class BulkApi {
                 try{
                     if(cells.getFirst().isBlank())cells.set(0,stdDivCd);
                     var item=form(targetTypeCd,cells);
+                    for(int i=0;i<custom.size();i++)
+                        item.detail().custom.put(custom.get(i).id(),cells.get(HEADERS.get(targetTypeCd).size()+i));
+                    api.fields().validate(targetTypeCd,item.detail(),true,null);
                     check(stdDivCd.isBlank()||stdDivCd.equals(item.stdDivCd()),"선택한 표준구분과 행이 일치하지 않습니다.");
                     var result=(Map<?,?>)api.save(user,item);
                     ids.add(((Word)result.get("data")).reqId());

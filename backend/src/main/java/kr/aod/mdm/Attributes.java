@@ -15,6 +15,8 @@ public class Attributes {
     public List<String> parts=new ArrayList<>(), classifiers=new ArrayList<>(), sources=new ArrayList<>();
     public List<Value> values=new ArrayList<>();
     public List<Usage> usages=new ArrayList<>();
+    public Map<String,String> custom=new LinkedHashMap<>();
+    public Map<String,String> autoTermCustom=new LinkedHashMap<>();
     public record Usage(String system,String model,String entity,String attribute,String db,String table_name,String column_name,String subject,String physicalModel,String dataType){}
     public record Value(String value,String name,int position,String description,String start,String end,String parent){}
     public String format(String name){

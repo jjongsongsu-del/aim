@@ -72,6 +72,11 @@ try {
       )
       .waitFor();
     assert.equal(await add.isEnabled(), kind !== "용어");
+    if(kind==="용어"){
+      assert.ok(await short.evaluate(el=>el.readOnly));
+      assert.ok(await p.locator("#engNm").evaluate(el=>el.readOnly));
+      continue;
+    }
     await short.fill(abbr);
     await p
       .locator(".bubble strong")
@@ -92,8 +97,8 @@ try {
   }
   await click("신규");
   await p.locator("#wordNm").fill("상태코드");
-  await click("형태소분석");
-  await p.locator("dialog[open] .option").first().click();
+  await click("분할");
+  await p.locator(".termSplit .trigger").waitFor();
   assert.equal(await p.locator("#engAbbrNm").inputValue(), "STS_CD");
   await click("도메인 검색");
   await p

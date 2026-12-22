@@ -10,6 +10,7 @@ import {
 } from "lucide-vue-next";
 import WordHint from "./WordHint.vue";
 import GenerateAbbr from "./GenerateAbbr.vue";
+import TermSplit from "./TermSplit.vue";
 import { useSession } from "./session";
 import { kinds, type Entry } from "./catalog";
 import type { Line, RetrySave, RetryItem } from "./sheetSelection";
@@ -51,6 +52,10 @@ const rows = ref<Entry[]>(
     statusCd: "TEMP",
   })),
 );
+for(const row of rows.value){
+  row.detail.custom??={};
+  row.detail.autoTermCustom??={};
+}
 function item(i: number): RetryItem {
   const r = rows.value[i],
     source = props.source[i],
@@ -329,7 +334,7 @@ async function submit() {
               <label
                 >영문명<input
                   v-model="active.engNm"
-                  :readonly="!editable"
+                  :readonly="!editable || active.targetTypeCd==='TERM'"
                   maxlength="160"
               /></label>
               <GenerateAbbr
@@ -354,7 +359,7 @@ async function submit() {
                   v-model="active.engAbbrNm"
                   maxlength="30"
                   :readonly="
-                    !editable ||
+                    !editable || active.targetTypeCd==='TERM' ||
                     (active.applyType === 'UPDATE' &&
                       ['DOMAIN', 'CODE'].includes(active.targetTypeCd))
                   " /></WordHint
@@ -369,6 +374,7 @@ async function submit() {
               </select></label
             >
           </div>
+          <TermSplit v-if="editable && active.targetTypeCd==='TERM' && !loading" :items="items" :form="active" retry/>
           <label class="description"
             >설명<textarea
               v-model="active.wordDesc"

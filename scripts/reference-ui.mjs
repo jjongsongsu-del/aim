@@ -21,13 +21,17 @@ try {
     await result.waitFor();
     if (kind === "WORD") await p.screenshot({ path: ".local/reference.png" });
     await result.getByRole("button", { name: "선택" }).click();
-    assert.match(await p.locator("#engNm").inputValue(), /customer|client/i);
+    if(kind==="TERM"){
+      await click("분할");
+      await p.locator(".termSplit .trigger").waitFor();
+      assert.ok(await p.locator("#engNm").evaluate(el=>el.readOnly));
+    }else assert.match(await p.locator("#engNm").inputValue(), /customer|client/i);
     assert.ok(await p.locator("#description").inputValue());
     console.log("PASS", kind);
   }
   await p.reload();
   await p.getByLabel("개발 계정 전환").selectOption("admin");
-  await click("환경설정");
+    await click("관리자");
   await click("참조사전");
   await p.locator(".refs tbody tr").first().waitFor();
   await p.screenshot({ path: ".local/reference-admin.png" });

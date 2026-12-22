@@ -86,7 +86,7 @@ try {
   try {
     await p.goto(process.env.MDM_URL || "http://127.0.0.1:15173");
     await account("admin");
-    await click("환경설정");
+    await click("관리자");
     await click("워크플로우 설계");
     await p.getByLabel("설계 표준구분").selectOption(code);
     await click("그룹·권한 관리");

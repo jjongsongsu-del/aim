@@ -165,17 +165,30 @@ class Catalog {
         check(!text.isBlank()&&text.length()<=100,"분석할 이름을 입력하세요.");
         var matches=new HashMap<Integer,List<List<Word>>>();
         matches.put(0,List.of(List.of()));
-        for(int i=0;i<text.length();i++){
-            if(!matches.containsKey(i))continue;
-            for(var w:entries.values()){
-                if(!w.targetTypeCd().equals("WORD")||!text.startsWith(w.wordNm(),i))continue;
-                var list=matches.computeIfAbsent(i+w.wordNm().length(),k->new ArrayList<>());
-                for(var prev:matches.get(i)){
-                    if(list.size()>=10)break;
-                    var path=new ArrayList<>(prev);path.add(w);list.add(path);
+        var words=entries.values().stream().filter(w->"WORD".equals(w.targetTypeCd())&&!w.wordNm().isEmpty()).toList();
+        for(int end=1;end<=text.length();end++){
+            var paths=new ArrayList<List<Word>>();
+            for(var w:words){
+                int start=end-w.wordNm().length();
+                if(!matches.containsKey(start)||!text.startsWith(w.wordNm(),start))continue;
+                for(var prev:matches.get(start)){
+                    var path=new ArrayList<>(prev);path.add(w);paths.add(path);
                 }
             }
+            boolean last=end==text.length();
+            paths.sort((a,b)->{
+                if(last){
+                    int order=b.getLast().classYn().compareTo(a.getLast().classYn());
+                    if(order!=0)return order;
+                }
+                for(int i=1;i<=Math.min(a.size(),b.size());i++){
+                    int order=b.get(b.size()-i).wordNm().length()-a.get(a.size()-i).wordNm().length();
+                    if(order!=0)return order;
+                }
+                return 0;
+            });
+            if(!paths.isEmpty())matches.put(end,paths.stream().limit(5).toList());
         }
-        return matches.getOrDefault(text.length(),List.of()).stream().sorted(Comparator.comparingInt(List::size)).limit(5).toList();
+        return matches.getOrDefault(text.length(),List.of());
     }
 }

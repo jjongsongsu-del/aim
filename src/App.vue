@@ -3,9 +3,12 @@ import WordBatch from "./WordBatch.vue";
 import SheetBoard from "./SheetBoard.vue";
 import SheetDesk from "./SheetDesk.vue";
 import Metadata from "./Metadata.vue";
+import DatabaseDesk from "./DatabaseDesk.vue";
 import WorkspaceTools from "./WorkspaceTools.vue";
 import DataTable from "./DataTable.vue";
 import ImpactPanel from "./ImpactPanel.vue";
+import StandardReports from "./StandardReports.vue";
+import {active} from "./customFields";
 import { computed, ref, onMounted, watch } from "vue";
 import { AgGridVue } from "ag-grid-vue3";
 import {
@@ -16,6 +19,7 @@ import {
 } from "ag-grid-community";
 import {
   Layers,
+  Settings,
   Table2,
   BookOpen,
   FilePenLine,
@@ -41,6 +45,8 @@ import {
 import { useWordCheck } from "./wordCheck";
 import WordHint from "./WordHint.vue";
 import GenerateAbbr from "./GenerateAbbr.vue";
+import TermSplit from "./TermSplit.vue";
+const termSplit=ref<InstanceType<typeof TermSplit>>();
 import References from "./References.vue";
 const referenceDialog = ref<HTMLDialogElement>();
 const referencesOpen = ref(false);
@@ -230,6 +236,19 @@ function changeTarget(k: Kind | "") {
     await load();
   });
 }
+function openStandard(result: { kind: Kind; reqId: string; listPage: number }) {
+  run(async () => {
+    target.value = result.kind;
+    group.value = filter.value = query.value = "";
+    page.value = result.listPage;
+    await load(result.reqId);
+    if (selected.value !== result.reqId) {
+      choose();
+      throw Error("표준 목록이 변경되었습니다. 통합검색에서 다시 조회하세요.");
+    }
+    gridApi?.ensureIndexVisible(rows.value.findIndex(r => r.reqId === result.reqId));
+  });
+}
 let version = 0;
 async function catalog() {
   const v = ++version;
@@ -264,6 +283,9 @@ function showImpact() {
 }
 
 const session = useSession();
+const toolsPanel=ref<InstanceType<typeof WorkspaceTools>>();
+const databasePanel=ref<InstanceType<typeof DatabaseDesk>>();
+const metadataPanel=ref<InstanceType<typeof Metadata>>();
 const views = {
   requests: "표준 신청",
   words: "표준 조회",
@@ -470,6 +492,10 @@ const columns = computed<ColDef<Row>[]>(
                   },
                 ]),
             { headerName: "영문약어명", field: "engAbbrNm", minWidth: 103 },
+            ...active(session.schemas[catalogKind.value]).map(f=>({
+              headerName:f.head,colId:"custom-"+f.id,minWidth:130,
+              valueGetter:(p:{data?:Row})=>p.data?.detail.custom?.[f.id]||"",
+            })),
           ]
         : [
             {
@@ -565,9 +591,12 @@ const batchOpen = ref(false);
 const batchPanel = ref<InstanceType<typeof WordBatch>>();
 function openBatch() {
   if (batchOpen.value || !leave()) return;
-  reset("requests");
-  board.value = true;
-  batchOpen.value = true;
+  run(async()=>{
+    session.schemas=await session.call("custom-fields/STANDARD");
+    reset("requests");
+    board.value = true;
+    batchOpen.value = true;
+  });
 }
 function staged(id: string) {
   desk.value = { review: false, id };
@@ -685,6 +714,7 @@ function reset(v: View) {
 function open(v: View) {
   if (leave())
     run(async () => {
+      session.schemas=await session.call("custom-fields/STANDARD");
       reset(v);
       board.value = v !== "words";
       preferred.value = undefined;
@@ -960,6 +990,11 @@ function differences(a: Row, b?: Row) {
         : String(v || "–");
   const x: Record<string, any> = { ...a, ...a.detail },
     y: Record<string, any> = { ...b, ...b.detail };
+  for(const f of session.schemas[a.targetTypeCd]?.fields||[]){
+    fields[f.id]=f.head;
+    x[f.id]=a.detail.custom?.[f.id];
+    y[f.id]=b.detail.custom?.[f.id];
+  }
   return Object.keys(fields)
     .filter((k) => JSON.stringify(x[k]) !== JSON.stringify(y[k]))
     .map((k) => fields[k] + " · " + stringify(y[k]) + " → " + stringify(x[k]));
@@ -1048,13 +1083,17 @@ onMounted(async () => {
           <BookOpen />표준 조회
         </button>
         <Metadata
+          ref="metadataPanel"
           v-if="writer || session.role === 'admin'"
           :key="session.token"
           @saved="!dirty && !board && search()"
         />
+        <DatabaseDesk ref="databasePanel" :key="'database-'+session.token+session.role"/>
+        <button v-if="session.role==='admin'" @click="run(async()=>{await toolsPanel?.config()})"><Settings/>관리자</button>
       </nav>
       <span class="dev">{{ session.local ? "개발 환경" : session.dept }}</span>
-      <WorkspaceTools :key="session.token" @switch="login" @logout="logout" />
+      <WorkspaceTools ref="toolsPanel" :key="session.token" @switch="login" @logout="logout"
+        @database="databasePanel?.open()" @metadata="metadataPanel?.open()" />
       <button
         v-if="session.local"
         class="role"
@@ -1111,7 +1150,8 @@ onMounted(async () => {
           <button v-if="view !== 'words'" class="primary" @click="openDesk()">
             <FileText />{{ view === "pending" ? "신청서 결재" : "신청서 작성" }}
           </button>
-          <span>데이터 표준관리</span><ChevronRight />{{ views[view] }}
+          <StandardReports v-if="view === 'words'" @open="openStandard" />
+          <template v-else><span>데이터 표준관리</span><ChevronRight />{{ views[view] }}</template>
         </div>
         <section>
           <article class="list">
@@ -1588,6 +1628,7 @@ onMounted(async () => {
                       "
                       :readonly="
                         !editable ||
+                        (kind === 'TERM' && key !== 'wordNm') ||
                         ((key === 'wordNm' ||
                           (key === 'engAbbrNm' &&
                             ['DOMAIN', 'CODE'].includes(kind))) &&
@@ -1596,6 +1637,7 @@ onMounted(async () => {
                       @input="key === 'wordNm' && (nameChecked = false)"
                     />
                   </WordHint>
+                  <button v-if="editable && kind==='TERM' && key==='wordNm'" :disabled="!form.wordNm.trim() || termSplit?.busy" @click="termSplit?.split()">분할</button>
                   <GenerateAbbr
                     v-if="editable && isWord && key === 'engNm'"
                     :row="form"
@@ -1619,6 +1661,8 @@ onMounted(async () => {
                     }}
                   </button>
                 </div>
+                <TermSplit v-if="editable && kind==='TERM'" ref="termSplit" :items="items" :form="form"
+                  @changed="dirty=true; errors={}" @added="items.push($event)" />
                 <div class="line" v-if="isWord">
                   <label>분류어 여부</label
                   ><label v-for="opt in ['Y', 'N']" class="radio"
@@ -1841,8 +1885,7 @@ onMounted(async () => {
         v-for="p in publicRows"
         @click="
           form.wordNm = p.name;
-          form.engNm = p.eng;
-          form.engAbbrNm = p.abbr;
+          if(kind!=='TERM'){ form.engNm = p.eng; form.engAbbrNm = p.abbr; }
           form.wordDesc = p.description;
           nameChecked = false;
           dirty = true;

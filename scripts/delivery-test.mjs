@@ -87,6 +87,8 @@ try {
       env: {
         ...process.env,
         MDM_DB_PASSWORD: password,
+        MDM_META_HOSTS: "127.0.0.1:15438",
+        MDM_META_KEY: randomBytes(32).toString("base64"),
         MDM_DELIVERY_KEY: randomBytes(32).toString("base64"),
         MDM_SMTP_HOST: "",
         MDM_SMTP_PORT: String(mail.address().port),
@@ -130,6 +132,15 @@ try {
     assert.equal(res.status, status, path + " " + text.slice(0, 200));
     return text ? JSON.parse(text).data : null;
   }
+  if(process.argv.includes("--custom-fields")){
+    await (await import("./custom-fields-test.mjs")).testFields(send,writer,reviewer,await headers("admin"),url,db);
+  } else if(process.argv.includes("--standard-reports")){
+    await (await import("./standard-reports-test.mjs")).testReports(send,writer,url,db);
+  } else if(process.argv.includes("--database")){
+    await (await import("./database-test.mjs")).testDatabases(send,await headers("admin"),writer,url,db,schema,password);
+  } else if(process.argv.includes("--term-split")){
+    await (await import("./term-split-test.mjs")).testTermSplit(send,await headers("admin"),url,db);
+  } else {
   if(!process.argv.includes("--catalog-batch")){
   const root = "standard/words",
     apply = root + "/apply";
@@ -151,7 +162,7 @@ try {
   const admin = await headers("admin"),
     inspector = await headers("inspector"),
     alternate = await headers("alternate");
-  await (await import("./reference-test.mjs")).testReferences(send,writer,admin);
+  await (await import("./reference-test.mjs")).testReferences(send,writer,admin,url);
   const secondAccount = {
     login: "writer2",
     password: randomBytes(16).toString("hex"),
@@ -333,7 +344,7 @@ try {
     await p.getByLabel("개발 계정 전환").selectOption("admin");
     const click = (name) =>
       p.getByRole("button", { name, exact: true }).click();
-    await click("환경설정");
+    await click("관리자");
     await click("발송 관리");
     const fields = p.locator(".integration");
     await click("직접 설정");
@@ -368,7 +379,10 @@ try {
   ).testBatch(send, writer, reviewer, url, db);
   }
   await (await import("./catalog-batch-test.mjs")).testCatalogBatch(send,writer,reviewer,url,db);
+  await (await import("./term-split-test.mjs")).testTermSplit(send,await headers("admin"),url,db);
+  }
 } catch (error) {
+  if(process.argv.includes("--custom-fields"))console.error(logs.split("\n").filter(line=>/Exception:|at kr\.aod\.mdm\./.test(line)).slice(-8).join("\n"));
   console.error(logs.slice(-1100));
   throw error;
 } finally {

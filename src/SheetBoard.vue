@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CustomSection from "./CustomSection.vue";
 import { computed, ref, watch } from "vue";
 import {
   Layers,
@@ -1068,6 +1069,7 @@ function byKind(k: string) {
                   </div>
                   반려 사유 · {{ focus.retryComparison.reason || "기록 없음" }}
                 </div>
+                <CustomSection v-if="focus.detail?.custom" :schema="api.schemas[focus.targetTypeCd]" :values="focus.detail.custom" :editable="false"/>
                 <div v-if="focus.applyType === 'UPDATE'" class="changeInfo">
                   변경 항목 {{ focus.changes?.length ?? 0 }}개 · 변경 비교에서
                   전후 값을 확인하세요.

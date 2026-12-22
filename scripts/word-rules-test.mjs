@@ -146,7 +146,7 @@ export async function testWordRules(send, writer, admin, form, url, other, db) {
     const click = (name) =>
       p.getByRole("button", { name, exact: true }).click();
     await p.getByLabel("개발 계정 전환").selectOption("admin");
-    await click("환경설정");
+    await click("관리자");
     await click("단어사전 기준");
     await p.getByLabel("관용 약어", { exact: true }).waitFor();
     await click("기준 저장");

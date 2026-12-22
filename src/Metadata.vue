@@ -157,6 +157,7 @@ async function choose(value: string) {
 function leave() {
   return !dirty.value || confirm("저장하지 않은 작업을 닫을까요?");
 }
+defineExpose({open})
 function open() {
   dialog.value?.showModal();
   run(async () => {
@@ -360,7 +361,7 @@ async function generate() {
 }
 </script>
 <template>
-  <button @click="open"><Database />메타데이터</button>
+  <button v-if="!admin" @click="open"><Database />메타데이터</button>
   <Teleport to="body"
     ><dialog
       class="metaDialog"

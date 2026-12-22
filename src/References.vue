@@ -3,6 +3,8 @@ import { computed, onMounted, ref } from "vue";
 import { useSession } from "./session";
 import { kinds, type Row } from "./catalog";
 import { Search, BookOpen, Plus } from "lucide-vue-next";
+import ReferenceBatch from "./ReferenceBatch.vue";
+const importing = ref(false);
 type Book = {
   id: number;
   name: string;
@@ -102,6 +104,15 @@ function saveBook() {
     message.value = "사전을 저장했습니다.";
   });
 }
+function imported(count: number) {
+  importing.value = false;
+  q.value = "";
+  run(async () => {
+    await reload();
+    await search();
+    message.value = count.toLocaleString() + "건을 등록했습니다.";
+  });
+}
 function saveEntry(entry: Entry) {
   run(async () => {
     const { id, name, english, abbr, description, enabled } = entry;
@@ -131,6 +142,10 @@ function apply(e: Entry) {
   if (row.applyType === "NEW") fields.wordNm = name;
   if (row.applyType === "NEW" || !["DOMAIN", "CODE"].includes(kind.value))
     fields.engAbbrNm = e.abbr;
+  if (kind.value === "TERM") {
+    delete fields.engNm;
+    delete fields.engAbbrNm;
+  }
   const keys = (Object.keys(fields) as (keyof typeof fields)[]).filter(
     (k) => fields[k] && row[k] !== fields[k],
   );
@@ -157,6 +172,14 @@ onMounted(() =>
       }}</strong>
       <template v-if="manage">
         <button
+          v-if="current && !current.source && !editBook && !editEntry"
+          :disabled="busy"
+          class="primary"
+          @click="importing = true"
+        >
+          일괄 등록
+        </button>
+        <button
           @click="
             editBook = { group_nm: '', name: '', enabled: true };
             editEntry = undefined;
@@ -178,6 +201,14 @@ onMounted(() =>
       </template>
       <button class="end" v-else @click="emit('close')">닫기</button>
     </div>
+    <ReferenceBatch
+      v-if="importing && current && !current.source"
+      :book="current.id"
+      :title="current.name"
+      :kind="kind"
+      @close="importing = false"
+      @registered="imported"
+    />
     <fieldset :disabled="busy">
       <div class="controls" v-if="editBook">
         <input
@@ -315,8 +346,7 @@ onMounted(() =>
                   }}<small>{{ r.group_nm }} {{ r.original }}</small>
                 </td>
                 <td>
-                  <b>{{ r.name }}</b
-                  ><small>{{ r.pos }}</small>
+                  <b>{{ r.name }}</b><small>{{ r.pos }}</small>
                 </td>
                 <td>
                   {{ r.english || "—" }}<small>{{ r.abbr }}</small>

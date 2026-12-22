@@ -13,7 +13,8 @@ class StandardContract {
     final WordMapper db;
     final Workflow workflow;
     final JsonMapper json=JsonMapper.builder().disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).build();
-    StandardContract(WordMapper db,Workflow workflow){this.db=db;this.workflow=workflow;}
+    final CustomFields custom;
+    StandardContract(WordMapper db,Workflow workflow,CustomFields custom){this.db=db;this.workflow=workflow;this.custom=custom;}
     static String kind(String resource,String proposed){
         String expected=switch(resource){
             case "words"->"WORD";case "domains"->"DOMAIN";case "terms"->"TERM";case "codes"->"CODE";
@@ -64,6 +65,8 @@ class StandardContract {
         }
         if(k.equals("WORD")){
             var word=new Attributes();
+            if(data.get("detail") instanceof Map<?,?> detail)
+                word.custom=json.convertValue(detail,Attributes.class).custom;
             boolean fallback=data.get("detail") instanceof Map<?,?> detail?Boolean.TRUE.equals(detail.get("synonym")):old!=null&&old.detail().synonym;
             word.synonym=yn(data,"synonymYn",fallback);
             data.put("detail",word);
@@ -100,7 +103,9 @@ class StandardContract {
             }
             data.put("detail",d);
         }
-        return json.convertValue(data,Form.class);
+        var form=json.convertValue(data,Form.class);
+        if(flat&&data.containsKey("custom"))form.detail().custom=json.convertValue(data,Attributes.class).custom;
+        return form;
     }
     Map<String,Object> row(Word w){
         Map<String,Object> map=new LinkedHashMap<>(json.convertValue(w,Map.class));
@@ -180,6 +185,13 @@ class StandardContract {
     }
     Map<String,Object> fields(Word w){
         Map<String,Object> fields=new LinkedHashMap<>(json.convertValue(w.detail(),Map.class));
+        fields.remove("custom");
+        fields.remove("autoTermCustom");
+        if(w.detail().autoTerm&&!w.detail().autoTermCustom.isEmpty())for(var f:custom.standard("TERM"))
+            if(w.detail().autoTermCustom.containsKey(f.id()))fields.put("자동 등록 용어 · "+f.head(),w.detail().autoTermCustom.get(f.id()));
+        var values=w.detail().custom;
+        if(!values.isEmpty())for(var f:custom.standard(w.targetTypeCd()))
+            if(values.containsKey(f.id()))fields.put("사용자정의 · "+f.head(),values.get(f.id()));
         fields.put("wordNm",w.wordNm());fields.put("engNm",w.engNm());fields.put("engAbbrNm",w.engAbbrNm());
         fields.put("wordDesc",w.wordDesc());fields.put("classYn",w.classYn());
         return fields;

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import DataTable from "./DataTable.vue";
+import CustomSection from "./CustomSection.vue";
 import { computed, ref, watch } from "vue";
 import { useSession } from "./session";
 import {
@@ -316,6 +317,10 @@ const links = computed(() =>
 </script>
 <template>
   <div class="extra">
+    <CustomSection :schema="session.schemas[kind]" :values="d.custom" :editable="editable" @changed="emit('changed')"/>
+    <CustomSection v-if="d.autoTerm&&form.applyType==='NEW'&&(kind==='DOMAIN'||kind==='CODE')"
+      title="자동 등록 용어의 사용자정의속성" :schema="session.schemas.TERM" :values="d.autoTermCustom"
+      :editable="editable" @changed="emit('changed')"/>
     <template v-if="kind === 'WORD'">
       <div
         class="line"
@@ -341,13 +346,13 @@ const links = computed(() =>
     <template v-else>
       <div class="subtitle">
         구성 단어
-        <template v-if="editable"
+        <template v-if="editable && !isTerm"
           ><button @click="split" :disabled="!form.wordNm">
-            {{ isTerm ? "형태소분석" : "자동분할" }}</button
+            자동분할</button
           ><button @click="pick('구성 단어')">단어 추가</button></template
         >
       </div>
-      <div class="chips">
+      <div class="chips" v-if="!isTerm || !editable">
         <span v-for="(id, i) in d.parts"
           >{{ byId(id)?.wordNm || "만료" }} · {{ byId(id)?.engAbbrNm
           }}<button
@@ -376,7 +381,7 @@ const links = computed(() =>
           ])
         "
       />
-      <div class="line" v-if="editable && d.parts.length">
+      <div class="line" v-if="editable && !isTerm && d.parts.length">
         <label>추천 영문약어</label><strong>{{ recommended }}</strong
         ><button
           v-if="isTerm || form.applyType === 'NEW'"

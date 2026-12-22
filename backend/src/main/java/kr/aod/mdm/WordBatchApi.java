@@ -21,14 +21,19 @@ class WordBatchApi {
         this.api=api;this.db=db;this.flow=flow;this.rules=rules;this.sheets=sheets;
     }
     record Line(String wordNm,String engNm,String engAbbrNm,String classYn,String wordDesc,
-                String applyType,UUID wordId,UUID baseId,Map<String,String> extra){}
+                String applyType,UUID wordId,UUID baseId,Map<String,String> extra,Map<String,String> custom){}
     record Batch(String stdDivCd,List<Line> rows,List<String> reserved){}
-    record Candidate(String wordId,String baseId,String wordNm,String engNm,String engAbbrNm,String classYn,String wordDesc){}
+    record Candidate(String wordId,String baseId,String wordNm,String engNm,String engAbbrNm,String classYn,String wordDesc,Map<String,String> custom){}
     @PostMapping("/{resource:words|domains|codes|terms}/preview")
     Object preview(Principal u,@PathVariable String resource,@RequestParam MultipartFile file){
         flow.require(u,"writer");
+        var kind=StandardContract.kind(resource,null);
+        var header=new ArrayList<>(BulkApi.HEADERS.get(kind+"_BATCH"));
+        for(var f:api.fields().active(kind))header.add(f.head());
+        return ok(readExcel(file,header));
+    }
+    static List<List<String>> readExcel(MultipartFile file,List<String> header){
         check(file.getSize()<=10485760 && trim(file.getOriginalFilename()).toLowerCase(Locale.ROOT).matches(".*[.]xlsx?"),"10MB 이하의 xls 또는 xlsx 파일을 선택하세요.");
-        var header=BulkApi.HEADERS.get(StandardContract.kind(resource,null)+"_BATCH");
         var rows=new ArrayList<List<String>>();
         try(var in=file.getInputStream();var book=WorkbookFactory.create(in)){
             var fmt=new DataFormatter(Locale.ROOT);
@@ -43,13 +48,13 @@ class WordBatchApi {
                     values.add(fmt.formatCellValue(cell).strip());
                 }
                 if(values.stream().allMatch(String::isBlank))continue;
-                check(rows.size()<=500,"한 신청서에 500행까지 입력할 수 있습니다.");
+                check(rows.size()<=500,"한 번에 500행까지 입력할 수 있습니다.");
                 rows.add(values);
             }
             check(!rows.isEmpty()&&rows.getFirst().stream().anyMatch(h->h.replace(" ","").replace("*","").replace("(필수)","").equals(header.getFirst())),header.getFirst()+" 열이 포함된 양식을 사용하세요.");
         }catch(Invalid e){throw e;}
         catch(Exception e){throw new Invalid(400,"IF1001","올바른 Excel 통합 문서를 선택하세요.");}
-        return ok(rows);
+        return rows;
     }
     record Search(String stdDivCd,List<String> names){}
     @PostMapping("/{resource:words|domains|codes|terms}/lookup")
@@ -62,10 +67,10 @@ class WordBatchApi {
         var params=new ArrayList<Object>(names);
         params.addFirst(input.stdDivCd);
         return ok(flow.jdbc().query("""
-            SELECT word_id::text,req_id::text,word_nm,eng_nm,eng_abbr_nm,class_yn,word_desc
+            SELECT word_id::text,req_id::text,word_nm,eng_nm,eng_abbr_nm,class_yn,word_desc,detail::text
             FROM tbed_word_request WHERE current_yn AND target_cd='WORD' AND std_div_cd=? AND word_nm IN
             (""" +String.join(",",Collections.nCopies(names.size(),"?"))+") ORDER BY word_nm,eng_abbr_nm",
-            (r,i)->new Candidate(r.getString(1),r.getString(2),r.getString(3),r.getString(4),r.getString(5),r.getString(6),r.getString(7)),params.toArray()));
+            (r,i)->new Candidate(r.getString(1),r.getString(2),r.getString(3),r.getString(4),r.getString(5),r.getString(6),r.getString(7),Attributes.parse(r.getString(8)).custom),params.toArray()));
     }
     private void require(Principal u,Batch batch){
         flow.require(u,"writer");
@@ -102,8 +107,7 @@ class WordBatchApi {
             check(original.targetTypeCd().equals("WORD")&&original.stdDivCd().equals(div)&&original.wordNm().equals(name)
                     &&original.reqId().equals(line.baseId.toString()),"원본이 변경되었습니다. 등록 단어를 다시 확인하세요.");
             detail=original.detail();
-            if(type.equals("UPDATE"))check(!(eng.equals(original.engNm())&&abbr.equals(original.engAbbrNm())&&flag.equals(original.classYn())&&desc.equals(original.wordDesc())),"변경한 내용이 없습니다.");
-            else flag=original.classYn();
+            if(!type.equals("UPDATE"))flag=original.classYn();
         }
         if(!type.equals("DELETE")){
             check(!name.equals(desc),"설명은 단어명과 다르게 입력하세요.");
@@ -129,7 +133,14 @@ class WordBatchApi {
             try{
                 var line=batch.rows.get(i);
                 var f=other==null?form(div,line):other.form(div,line);
+                var before=new HashMap<>(f.detail().custom);
+                if(line.custom!=null)f.detail().custom.putAll(line.custom);
                 var w=api.saveLine(u,f,other==null?null:catalog);
+                if(other==null&&w.applyType().equals("UPDATE")){
+                    var old=found(db.current(w.wordId()));
+                    check(!before.equals(w.detail().custom)||!w.engNm().equals(old.engNm())||!w.engAbbrNm().equals(old.engAbbrNm())
+                        ||!w.classYn().equals(old.classYn())||!w.wordDesc().equals(old.wordDesc()),"변경한 내용이 없습니다.");
+                }
                 if(other!=null)other.checkChange(w);
                 if(other==null && "DELETE".equals(w.applyType()))sheets.checkDrop(w,catalog);
                 for(var previous:seen.entrySet()){

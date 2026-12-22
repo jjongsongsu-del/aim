@@ -65,6 +65,8 @@ export type CodeValue = {
 };
 export function attributes(kind: Kind) {
   return {
+    custom: {} as Record<string,string>,
+    autoTermCustom: {} as Record<string,string>,
     usages: [] as Usage[],
     parentId: "",
     domainId: "",

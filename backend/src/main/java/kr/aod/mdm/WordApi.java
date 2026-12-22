@@ -19,6 +19,7 @@ class WordApi {
     WordApi(WordMapper db,Workflow flow,StandardContract contract,WordRules rules) {this.rules=rules;this.contract=contract; this.db=db;this.flow=flow; }
 
     Workflow workflow(){return flow;}
+    CustomFields fields(){return contract.custom;}
     record Problem(int code,String key,String message) {}
     static class Invalid extends RuntimeException {
         final Problem p;
@@ -114,9 +115,9 @@ class WordApi {
         return ok(contract.row((Word)result.get("data")));
     }
     @Transactional
-    Object save(Principal u,Form f){return saveItem(u,f,null);}
+    Object save(Principal u,Form f){return saveItem(u,f,null,false);}
     Word saveLine(Principal u,Form f,Catalog overlay){
-        Word line=(Word)((Map<?,?>)saveItem(u,f,overlay)).get("data");
+        Word line=(Word)((Map<?,?>)saveItem(u,f,overlay,true)).get("data");
         if("TEMP".equals(line.statusCd())){
             db.serialize(line.stdDivCd());
             rules.validate(line);
@@ -135,7 +136,7 @@ class WordApi {
         };
         throw new Invalid(400,key,rules.message(match));
     }
-    private Object saveItem(Principal u,Form f,Catalog overlay){
+    private Object saveItem(Principal u,Form f,Catalog overlay,boolean stage){
         flow.require(u,"writer");
         String state=trim(f.statusCd),type=trim(f.applyType),div=trim(f.stdDivCd),flag=trim(f.classYn);
         check(Set.of("NEW","UPDATE","DELETE").contains(type)&&Set.of("TEMP","APPLIED").contains(state)
@@ -151,9 +152,11 @@ class WordApi {
         String id=draft==null?UUID.randomUUID().toString():draft.reqId();
         String wordId=draft==null?UUID.randomUUID().toString():draft.wordId();
         String name=trim(f.wordNm),eng=trim(f.engNm),abbr=trim(f.engAbbrNm),desc=trim(f.wordDesc),base=null;
+        Attributes prior=draft==null?null:draft.detail();
         if(!type.equals("NEW")){
             check(f.refWordId!=null && f.baseId!=null,"원본 단어를 선택하세요.");
             var original=found(db.current(f.refWordId.toString()));
+            if(prior==null)prior=original.detail();
             base=original.reqId();
             fresh(base.equals(f.baseId.toString()) && (draft==null||base.equals(draft.baseId())));
             wordId=original.wordId();
@@ -163,6 +166,15 @@ class WordApi {
             if(type.equals("DELETE")){
                 detail=original.detail();eng=original.engNm();abbr=original.engAbbrNm();desc=original.wordDesc();flag=original.classYn();
             }
+        }
+        if(!type.equals("DELETE")){
+            contract.custom.validate(kind,detail,stage||state.equals("APPLIED"),prior);
+            if(type.equals("NEW")&&Set.of("DOMAIN","CODE").contains(kind)&&detail.autoTerm){
+                var term=new Attributes();
+                term.custom=detail.autoTermCustom;
+                contract.custom.validate("TERM",term,stage||state.equals("APPLIED"),null);
+                detail.autoTermCustom=term.custom;
+            }else detail.autoTermCustom=prior==null?new LinkedHashMap<>():prior.autoTermCustom;
         }
         List<String> errors=new ArrayList<>();
         if(kind.equals("WORD")&&!type.equals("DELETE")){
@@ -191,6 +203,11 @@ class WordApi {
             Catalog catalog=overlay!=null?overlay:new Catalog(kind.equals("WORD")?List.of():db.catalog(div));
             if(!submit&&overlay==null&&!kind.equals("WORD"))for(var r:db.drafts(u.getName()))
                 if(div.equals(r.stdDivCd())&&"NEW".equals(r.applyType()))catalog.entries.put(r.wordId(),r);
+            if(kind.equals("TERM")&&detail.parts!=null){
+                eng=detail.parts.stream().map(catalog.entries::get).filter(Objects::nonNull)
+                    .filter(w->"WORD".equals(w.targetTypeCd())).map(Word::engNm)
+                    .collect(java.util.stream.Collectors.joining(" "));
+            }
             if(kind.equals("TERM")&&(submit||!trim(detail.domainId).isEmpty()&&catalog.entries.containsKey(detail.domainId)))detail.infoType=catalog.require(detail.domainId,"DOMAIN","CODE").detail().infoType;
             item=new Word(id,wordId,div,type,state,name,eng,abbr,flag,desc,u.getName(),null,null,null,null,base,kind,detail.json());
             if(submit || !kind.equals("TERM"))catalog.validate(item,submit);
@@ -255,6 +272,7 @@ class WordApi {
             check(db.duplicate(w.stdDivCd(),w.wordNm(),physical,"","TERM","TERM")==null,"자동 등록할 용어가 중복됩니다.");
             var a=new Attributes();
             a.domainId=w.wordId();a.parts=term.parts;a.infoType=term.infoType;
+            a.custom=term.autoTermCustom;
             a.personal=term.personal;a.mask=term.mask;a.visible=term.visible;a.encrypt=term.encrypt;
             var t=new Word(UUID.randomUUID().toString(),UUID.randomUUID().toString(),w.stdDivCd(),"NEW","APPLIED",w.wordNm(),"",physical,"N",w.wordDesc(),w.applicant(),null,null,null,null,null,"TERM",a.json());
             catalog.validate(t,true);
@@ -299,12 +317,23 @@ class WordApi {
             for(String title:List.of("표준구분","표준대상","항목명","영문명","영문약어명","분류어","설명","상태","신청일시")){
                 sheet.setColumnWidth(i,5500);header.createCell(i++).setCellValue(title);
             }
+            var fields=new LinkedHashMap<String,List<CustomFields.Field>>();
+            for(String kind:CustomFields.STANDARD)if(targetTypeCd.isBlank()||kind.equals(targetTypeCd)){
+                fields.put(kind,contract.custom.active(kind));
+                for(var field:fields.get(kind)){
+                    sheet.setColumnWidth(i,5500);
+                    header.createCell(i++).setCellValue((targetTypeCd.isBlank()?kind+" · ":"")+field.head());
+                }
+            }
             int n=0;
             var staged=data.stream().anyMatch(w->"TEMP".equals(w.statusCd()))?db.stagedIds(u.getName()):Set.<String>of();
             for(var w:data){
                 var row=sheet.createRow(++n);i=0;
                 for(var value:List.of(w.stdDivCd(),w.targetTypeCd(),w.wordNm(),w.engNm(),w.engAbbrNm(),w.classYn(),w.wordDesc(),staged.contains(w.reqId())?"STAGED":w.statusCd(),w.applyDtm().toString()))
                     row.createCell(i++).setCellValue(value);
+                var values=w.detail().custom;
+                for(var group:fields.values())for(var field:group)
+                    row.createCell(i++).setCellValue(values.getOrDefault(field.id(),""));
             }
             book.write(out);
             return ResponseEntity.ok().header("Content-Disposition","attachment; filename=words.xlsx")

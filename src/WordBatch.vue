@@ -12,11 +12,13 @@ import {
   Table2,
 } from "lucide-vue-next";
 import { useSession } from "./session";
-import { useBatch, parseClipboard, type BatchKind } from "./wordBatch";
+import { useBatch, layouts, parseClipboard, type BatchKind } from "./wordBatch";
+import FieldInput from "./FieldInput.vue";
 const session = useSession(),
   emit = defineEmits<{ staged: [id: string] }>();
 const {
   kind,
+  fields,
   labels,
   target,
   buckets,
@@ -84,7 +86,7 @@ const widths: Record<string, number> = {
 };
 const details = ref(false);
 const extraColumns = computed(() =>
-  labels.value.slice(2, -1).filter((c) => {
+  layouts[kind.value].slice(2, -1).filter((c) => {
     if (kind.value !== "CODE" || details.value) return true;
     if (c === "그룹")
       return rows.value.some((r) => r.extra.그룹 && r.extra.그룹 !== "코드");
@@ -257,7 +259,7 @@ defineExpose({
         </button>
       </div>
       <div class="info">
-        {{ help[kind] }} 등록된 항목은 변경으로 분류하며, 폐기는 직접
+        {{ fields.length?'추가 속성은 작업구분 다음 열부터 입력하세요. 복수 선택은 | 로 구분합니다.':help[kind] }} 등록된 항목은 변경으로 분류하며, 폐기는 직접
         지정합니다.
       </div>
       <div class="tools line2">
@@ -299,13 +301,16 @@ defineExpose({
         :aria-label="target + ' 일괄 편집 표'"
       >
         <table
-          :class="{ wide: kind !== 'WORD' }"
+          :class="{ wide: kind !== 'WORD' || fields.length }"
           :style="
             kind === 'WORD'
-              ? {}
+              ? fields.length
+                ? { minWidth: 1100 + fields.length * 210 + 'px' }
+                : {}
               : {
                   minWidth:
                     660 +
+                    fields.length * 210 +
                     extraColumns.reduce((n, c) => n + (widths[c] || 145), 0) +
                     'px',
                 }
@@ -316,12 +321,13 @@ defineExpose({
             <col style="width: 44px" />
             <col style="width: 100px" />
             <template v-if="kind === 'WORD'"
-              ><col style="width: 15%" />
-              <col style="width: 17%" />
+              ><col :style="{ width: fields.length ? '155px' : '15%' }" />
+              <col :style="{ width: fields.length ? '165px' : '17%' }" />
               <col style="width: 125px" />
               <col style="width: 86px" />
-              <col />
-              <col style="width: 19%"
+              <col :style="{ width: fields.length ? '200px' : undefined }" />
+              <col v-for="f in fields" :key="f.id" style="width: 210px" />
+              <col :style="{ width: fields.length ? '185px' : '19%' }"
             /></template>
             <template v-else
               ><col style="width: 150px" />
@@ -329,6 +335,7 @@ defineExpose({
               <col
                 v-for="key in extraColumns"
                 :style="{ width: (widths[key] || 145) + 'px' }" />
+              <col v-for="f in fields" :key="f.id" style="width: 210px" />
               <col
             /></template>
           </colgroup>
@@ -353,6 +360,9 @@ defineExpose({
                 ><th>영문약어명</th>
                 <th v-for="col in extraColumns">{{ col }}</th></template
               >
+              <th v-for="f in fields" :key="f.id" :title="f.hint">
+                {{ f.head }}{{ f.required ? " *" : "" }}
+              </th>
               <th>검증 결과</th>
             </tr>
           </thead>
@@ -482,6 +492,14 @@ defineExpose({
                     :disabled="r.applyType === 'DELETE'"
                   /></td
               ></template>
+              <td v-for="f in fields" :key="f.id">
+                <FieldInput
+                  :field="f"
+                  v-model="r.custom[f.id]"
+                  :readonly="r.applyType === 'DELETE'"
+                  @update:model-value="reset(r)"
+                />
+              </td>
               <td class="result" :class="{ bad: r.error, good: r.valid }">
                 {{
                   r.error ||
@@ -599,7 +617,10 @@ defineExpose({
 .wide td:nth-child(4),
 .wide td:last-child {
   background: #f7faff;
+  z-index:1;
 }
+.wide th:nth-child(4),.wide th:last-child{z-index:3}
+.wide th{z-index:2}
 .wide .invalid td:last-child {
   background: #fff4f3;
 }

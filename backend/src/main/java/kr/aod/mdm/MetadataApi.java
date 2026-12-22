@@ -43,7 +43,7 @@ class MetadataApi {
         fresh(sql.update("UPDATE tbst_meta_source SET workspace=?::jsonb,revision=revision+1,updated_at=now(),updated_by=? WHERE id=? AND revision=?",payload,u.getName(),id,s.revision)==1);
         return ok(s.revision+1);
     }
-    private String secret(String input,UUID id,boolean write){
+    String secret(String input,UUID id,boolean write){
         try{
             byte[] key=Base64.getDecoder().decode(System.getenv("MDM_META_KEY"));
             check(key.length==32,"키 길이를 확인하세요.");
@@ -58,19 +58,21 @@ class MetadataApi {
             return Base64.getEncoder().encodeToString(java.nio.ByteBuffer.allocate(12+encrypted.length).put(aes.getIV()).put(encrypted).array());
         }catch(Exception e){throw new Invalid(400,"META_KEY","서버의 MDM_META_KEY(32바이트 Base64) 설정을 확인하세요.");}
     }
-    private String url(Source s){
+    String url(Source s){
         check(s.host.matches("[A-Za-z0-9.-]+")&&s.database.matches("[A-Za-z0-9_$-]+")&&s.port>0&&s.port<=65535&&!trim(s.account).isBlank(),"접속 정보를 확인하세요.");
         String endpoint=s.host+":"+s.port;
         check(Arrays.asList(System.getenv().getOrDefault("MDM_META_HOSTS","").split(",")).contains(endpoint),"서버 MDM_META_HOSTS에 허용된 호스트와 포트를 지정하세요.");
         return switch(s.vendor){
             case "PostgreSQL"->"jdbc:postgresql://"+endpoint+"/"+s.database+"?connectTimeout=8&socketTimeout=60";
             case "Oracle"->"jdbc:oracle:thin:@//"+endpoint+"/"+s.database;
+            case "Tibero"->"jdbc:tibero:thin:@"+endpoint+":"+s.database;
+            case "MongoDB"->"mongodb://"+endpoint+"/"+s.database+"?directConnection=true&serverSelectionTimeoutMS=8000&connectTimeoutMS=8000";
             case "MSSQL"->"jdbc:sqlserver://"+endpoint+";databaseName="+s.database+";loginTimeout=8";
             case "MySQL","MariaDB"->"jdbc:"+s.vendor.toLowerCase(Locale.ROOT)+"://"+endpoint+"/"+s.database+"?connectTimeout=8000";
             default->throw new Invalid(400,"META_TYPE","지원하지 않는 DB 유형입니다.");
         };
     }
-    private Connection connect(Source s)throws SQLException{
+    Connection connect(Source s)throws SQLException{
         return DriverManager.getConnection(url(s),s.account,s.password);
     }
     @PostMapping("/source/{action:save|test}")

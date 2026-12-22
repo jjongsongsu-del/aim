@@ -7,6 +7,7 @@ if (!(Test-Path 'backend/build/libs/mdm.jar')) { throw 'Run scripts/build.ps1 fi
 npm.cmd run db
 if ($LASTEXITCODE) { throw 'PostgreSQL failed to start.' }
 $env:MDM_DB_PASSWORD = Get-Content .local/pg-app -Raw
+. "$PSScriptRoot/meta-env.ps1"
 $env:SPRING_PROFILES_ACTIVE = 'local'
 $base = 'http://127.0.0.1:18180/'
 function Test-MdmReady {

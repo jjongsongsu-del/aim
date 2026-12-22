@@ -15,7 +15,7 @@ final class CatalogBatch {
         catalog=new Catalog(rows);
         names=rows.stream().collect(Collectors.groupingBy(Word::wordNm));
     }
-    record Candidate(String wordId,String baseId,String wordNm,String engNm,String engAbbrNm,String classYn,String wordDesc,Map<String,String> extra){}
+    record Candidate(String wordId,String baseId,String wordNm,String engNm,String engAbbrNm,String classYn,String wordDesc,Map<String,String> extra,Map<String,String> custom){}
     List<Candidate> lookup(List<String> requested){
         var result=new ArrayList<Candidate>();
         for(String name:requested)for(Word w:names.getOrDefault(name,List.of())){
@@ -40,7 +40,7 @@ final class CatalogBatch {
                 extra.put("데이터베이스",d.dbNm);
                 extra.put("테이블",d.tableNm);
             }
-            result.add(new Candidate(w.wordId(),w.reqId(),name,w.engNm(),w.engAbbrNm(),w.classYn(),w.wordDesc(),extra));
+            result.add(new Candidate(w.wordId(),w.reqId(),name,w.engNm(),w.engAbbrNm(),w.classYn(),w.wordDesc(),extra,d.custom));
         }
         return result;
     }

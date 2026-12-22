@@ -1,4 +1,5 @@
 import { defineStore } from "pinia";
+import type { Schema } from "./customFields";
 export const useSession = defineStore("session", {
   state: () => ({
     token: "",
@@ -10,6 +11,7 @@ export const useSession = defineStore("session", {
     dept: "",
     standard: "",
     divisions: {} as Record<string, string>,
+    schemas: {} as Record<string, Schema>,
   }),
   getters: {
     defaultDivision(state): string {
@@ -42,7 +44,8 @@ export const useSession = defineStore("session", {
       );
       if (!res.ok) throw Error("로그인 정보와 접속 환경을 확인하세요.");
       this.token = (await res.json()).data;
-      const me = await this.call("session");
+      const [me,schemas] = await Promise.all([this.call("session"),this.call("custom-fields/STANDARD")]);
+      this.schemas=schemas;
       this.role = me.role;
       this.canReview = me.canReview;
       this.name = me.name;

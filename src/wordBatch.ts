@@ -1,6 +1,7 @@
 import { ref, computed } from "vue";
 import { useSession } from "./session";
 import { resources, kinds } from "./catalog";
+import { active, type Field } from "./customFields";
 export const layouts = {
   DOMAIN: [
     "도메인명",
@@ -45,6 +46,7 @@ const operations: Record<string, string> = {
   DELETE: "DELETE",
 };
 type Fields = {
+  custom: Record<string, string>;
   extra: Record<string, string>;
   wordNm: string;
   engNm: string;
@@ -65,7 +67,7 @@ type Line = Fields & {
   explicit: boolean;
 };
 let serial = 0;
-function line(kind: BatchKind, values: string[] = []): Line {
+function line(kind: BatchKind, fields: Field[], values: string[] = []): Line {
   const cols = layouts[kind];
   const extra = Object.fromEntries(
     cols.map((key, i) => [key, values[i] || ""]),
@@ -88,6 +90,9 @@ function line(kind: BatchKind, values: string[] = []): Line {
   ])
     delete extra[key];
   return {
+    custom: Object.fromEntries(
+      fields.map((f, i) => [f.id, values[cols.length + i] || ""]),
+    ),
     extra,
     key: ++serial,
     checked: true,
@@ -148,7 +153,11 @@ export function useBatch() {
       get: () => buckets.value[kind.value],
       set: (value: Line[]) => (buckets.value[kind.value] = value),
     }),
-    labels = computed(() => layouts[kind.value]),
+    fields = computed(() => active(session.schemas[kind.value])),
+    labels = computed(() => [
+      ...layouts[kind.value],
+      ...fields.value.map((f) => f.head),
+    ]),
     target = computed(() => kinds[kind.value]),
     prefix = computed(() => "bulk-apply/" + resources[kind.value] + "/"),
     busy = ref(false),
@@ -189,6 +198,9 @@ export function useBatch() {
     r.source = r.choices.find((x) => x.wordId === id);
     const original = r.source;
     if (!original) return;
+    for (const f of fields.value)
+      if (replace || !r.custom[f.id])
+        r.custom[f.id] = original.custom?.[f.id] || "";
     for (const key of Object.keys(r.extra))
       if (replace || !r.extra[key]) r.extra[key] = original.extra?.[key] || "";
     for (const key of ["engNm", "engAbbrNm", "wordDesc", "classYn"] as const)
@@ -250,7 +262,10 @@ export function useBatch() {
       .map((row) => row.map((c) => c.trim()))
       .filter((row) => row.some(Boolean));
     if (!data.length) throw Error("입력할 데이터가 없습니다.");
-    const labels = layouts[kind.value];
+    const labels = [
+      ...layouts[kind.value],
+      ...fields.value.map((f) => f.head.replace(/\s/g, "")),
+    ];
     const header = data[0].map((c) =>
       c
         .replace(/\s|\*|\(필수\)/g, "")
@@ -297,12 +312,13 @@ export function useBatch() {
       if (!headings && row.slice(labels.length).some(Boolean))
         throw Error(
           labels[0] +
-            "부터 작업구분까지 최대 " +
+            "부터 마지막 항목까지 최대 " +
             labels.length +
             "열을 복사하세요.",
         );
       return line(
         kind.value,
+        fields.value,
         headings ? labels.map((h) => row[header.indexOf(h)] || "") : row,
       );
     });
@@ -325,7 +341,7 @@ export function useBatch() {
   function add() {
     if (rows.value.length < 500) {
       onlyErrors.value = false;
-      rows.value.push(line(kind.value));
+      rows.value.push(line(kind.value, fields.value));
     }
   }
   function remove() {
@@ -360,6 +376,7 @@ export function useBatch() {
   }
   function payload(r: Line) {
     return {
+      custom: r.custom,
       extra: r.extra,
       wordNm: r.wordNm,
       engNm: r.engNm,
@@ -429,6 +446,7 @@ export function useBatch() {
   }
   return {
     kind,
+    fields,
     labels,
     buckets,
     target,

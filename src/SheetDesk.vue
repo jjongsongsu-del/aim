@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CustomSection from "./CustomSection.vue";
 import { ref, computed, onMounted } from "vue";
 import {
   X,
@@ -475,6 +476,7 @@ function close() {
         <div class="summary" v-if="focus">
           <b>{{ kinds[focus.targetTypeCd] }} · {{ focus.wordNm }}</b
           >　{{ focus.engNm }}　{{ focus.wordDesc }}
+          <CustomSection v-if="focus.detail?.custom" :schema="session.schemas[focus.targetTypeCd]" :values="focus.detail.custom" :editable="false"/>
           <ChangeComparison
             v-if="focus.applyType === 'UPDATE' && !compose"
             :line="focus"
