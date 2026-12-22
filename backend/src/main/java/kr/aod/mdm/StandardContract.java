@@ -130,8 +130,10 @@ class StandardContract {
         var users=new HashMap<String,Map<String,Object>>();
         workflow.jdbc().queryForList("SELECT login,display_nm,dept FROM tbst_person").forEach(p->users.put((String)p.get("login"),p));
         var out=new ArrayList<Map<String,Object>>();
+        var staged=rows.stream().anyMatch(w->"TEMP".equals(w.statusCd()))?db.stagedIds(actor):Set.<String>of();
         for(var w:rows){
             var m=row(w);
+            if(staged.contains(w.reqId()))m.put("staged",true);
             if(!history&&!"TEMP".equals(w.statusCd())&&!"APPROVED".equals(w.statusCd())){
                 var sheets=workflow.jdbc().queryForList("SELECT sheet_id FROM mdm_sheet_item WHERE req_id=?::uuid AND sheet_id IS NOT NULL",Long.class,w.reqId());
                 if(!sheets.isEmpty())m.put("sheetId",sheets.getFirst());

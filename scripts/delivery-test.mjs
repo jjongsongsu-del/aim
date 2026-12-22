@@ -151,6 +151,7 @@ try {
   const admin = await headers("admin"),
     inspector = await headers("inspector"),
     alternate = await headers("alternate");
+  await (await import("./reference-test.mjs")).testReferences(send,writer,admin);
   const secondAccount = {
     login: "writer2",
     password: randomBytes(16).toString("hex"),

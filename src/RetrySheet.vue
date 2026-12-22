@@ -132,6 +132,7 @@ async function save() {
   }
 }
 const active = computed(() => rows.value[index.value]);
+const abbrOptions = ref<string[]>([]);
 const editable = computed(() => active.value.applyType !== "DELETE");
 const types: Record<string, string> = {
   NEW: "신규",
@@ -336,10 +337,13 @@ async function submit() {
                 :row="active"
                 @error="error = $event"
                 @generated="active.engAbbrNm = $event"
+                @choices="abbrOptions = $event"
               />
             </div>
             <label
               >영문약어<WordHint
+                :options="editable && active.targetTypeCd === 'WORD' ? abbrOptions : undefined"
+                @select-abbr="active.engAbbrNm = $event"
                 :enabled="
                   editable &&
                   !['SYNONYM', 'FORBIDDEN'].includes(active.targetTypeCd)

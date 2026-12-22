@@ -41,6 +41,9 @@ import {
 import { useWordCheck } from "./wordCheck";
 import WordHint from "./WordHint.vue";
 import GenerateAbbr from "./GenerateAbbr.vue";
+import References from "./References.vue";
+const referenceDialog = ref<HTMLDialogElement>();
+const referencesOpen = ref(false);
 import { useSession } from "./session";
 type View = "requests" | "words" | "pending";
 import Bulk from "./Bulk.vue";
@@ -318,6 +321,7 @@ function display(v: unknown) {
 }
 const states: Record<string, string> = {
   TEMP: "임시저장",
+  STAGED: "신청서 담김",
   IN_REVIEW: "검토중",
   EXPIRED: "만료",
   APPLIED: "신청",
@@ -360,6 +364,7 @@ const empty = (): Row => ({
   applyType: "NEW",
 });
 const form = ref<Row>(empty());
+const abbrOptions = ref<string[]>([]);
 const nameChecked = ref(false);
 const writer = computed(() => session.role === "writer");
 const edit = computed(
@@ -475,9 +480,10 @@ const columns = computed<ColDef<Row>[]>(
             },
             {
               headerName: "신청상태",
-              field: "statusCd",
+              colId: "statusCd",
+              valueGetter: (p: any) => p.data?.staged ? "STAGED" : p.data?.statusCd,
               valueFormatter: (p: any) => states[p.value],
-              minWidth: 96,
+              minWidth: 112,
               cellRenderer: (p: any) => {
                 const el = document.createElement("span");
                 el.className = "status " + p.value;
@@ -820,7 +826,7 @@ function discard() {
     !f.reqId ||
     f.statusCd !== "TEMP" ||
     !confirm(
-      "임시저장한 ‘" +
+      (f.staged ? "신청서에 담은 ‘" : "임시저장한 ‘") +
         f.wordNm +
         "’ 항목을 삭제하시겠습니까? 작성 중인 일반 신청서에서도 이 항목이 빠집니다.",
     )
@@ -833,7 +839,7 @@ function discard() {
     dirty.value = false;
     await load();
     await catalog();
-    notify("임시저장 항목을 삭제했습니다.");
+    notify(f.staged ? "신청서에 담은 항목을 삭제했습니다." : "임시저장 항목을 삭제했습니다.");
   });
 }
 function save(state: string) {
@@ -875,7 +881,7 @@ function save(state: string) {
     await load(result.reqId);
     await catalog();
     notify(
-      state === "TEMP" ? "임시저장했습니다." : "신청서 작성에 추가했습니다.",
+      state === "TEMP" ? "임시저장했습니다." : f.staged ? "신청서 항목을 수정했습니다." : "신청서 작성에 추가했습니다.",
     );
   });
 }
@@ -1166,7 +1172,7 @@ onMounted(async () => {
                 @change="search()"
               >
                 <option value="">전체 신청상태</option>
-                <option v-for="(label, code) in states" :value="code">
+                <option v-for="(label, code) in states" :value="code === 'TEMP' ? 'SAVED' : code">
                   {{ label }}
                 </option>
               </select>
@@ -1246,15 +1252,15 @@ onMounted(async () => {
               </h2>
               <div class="end" v-if="edit">
                 <button v-if="form.reqId" @click="discard" :disabled="busy">
-                  <Trash2 />임시저장 삭제
+                  <Trash2 />{{ form.staged ? "항목 삭제" : "임시저장 삭제" }}
                 </button>
-                <button @click="save('TEMP')"><Save />임시저장</button
+                <button v-if="!form.staged" title="항목만 저장합니다" @click="save('TEMP')"><Save />임시저장</button
                 ><button
                   class="primary"
                   :disabled="!canApply"
                   @click="save('APPLIED')"
                 >
-                  <Send />신청 추가
+                  <Send />{{ form.staged ? "수정 저장" : "신청 추가" }}
                 </button>
               </div>
               <div
@@ -1522,6 +1528,10 @@ onMounted(async () => {
                 </div>
                 <div class="subtitle">
                   {{ kinds[kind] }} 정보
+                  <button v-if="editable && !alias && form.applyType !== 'DELETE'"
+                    @click="referencesOpen = true; referenceDialog?.showModal()">
+                    참조사전 검색
+                  </button>
                   <button
                     v-if="editable && form.applyType === 'NEW' && !alias"
                     @click="
@@ -1539,17 +1549,14 @@ onMounted(async () => {
                   class="line"
                   v-for="key in fields"
                   v-show="
-                    key !== 'engNm' ||
-                    isWord ||
-                    kind === 'FORBIDDEN' ||
-                    kind === 'CODE'
+                    key !== 'engNm' || kind !== 'SYNONYM'
                   "
                 >
                   <label :for="key"
                     >{{ key === "wordNm" ? itemName : labels[key] }}
                     <i
                       v-if="
-                        (key !== 'engNm' || kind !== 'CODE') &&
+                        (key !== 'engNm' || isWord || kind === 'FORBIDDEN') &&
                         (key !== 'engAbbrNm' ||
                           wordLike ||
                           kind === 'TERM' ||
@@ -1559,6 +1566,8 @@ onMounted(async () => {
                     ></label
                   >
                   <WordHint
+                    :options="key === 'engAbbrNm' && editable && isWord ? abbrOptions : undefined"
+                    @select-abbr="form.engAbbrNm = $event"
                     :checked="
                       key === 'wordNm' ? nameResult.matches : abbrResult.matches
                     "
@@ -1592,6 +1601,7 @@ onMounted(async () => {
                     :row="form"
                     @error="error = $event"
                     @generated="form.engAbbrNm = $event"
+                    @choices="abbrOptions = $event"
                   />
                   <button
                     v-if="
@@ -1705,9 +1715,10 @@ onMounted(async () => {
                 <dl>
                   <dt>신청상태</dt>
                   <dd>
-                    <span v-if="selected" :class="['status', form.statusCd]">{{
-                      states[form.statusCd]
+                    <span v-if="selected" :class="['status', form.staged ? 'STAGED' : form.statusCd]">{{
+                      states[form.staged ? "STAGED" : form.statusCd]
                     }}</span><span v-else>작성 중</span>
+                    <small v-if="form.staged"> 신청서 제출 후 결재가 시작됩니다.</small>
                   </dd>
                   <dt>신청자</dt>
                   <dd>
@@ -1792,6 +1803,9 @@ onMounted(async () => {
         selectable
         @pick="(i) => useExisting(options[i])"
       />
+    </dialog>
+    <dialog ref="referenceDialog" style="width:min(1080px,94vw)" @close="referencesOpen=false">
+      <References v-if="referencesOpen" :row="form" @close="referenceDialog?.close()" />
     </dialog>
     <dialog ref="publicDialog">
       <div class="bar">

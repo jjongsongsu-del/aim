@@ -22,7 +22,6 @@ final class Abbreviations {
         if(full!=null && generator.available(full.value()))return full.value();
         String result=generator.tryTokens(main);
         if(result==null && policy.conjunctions() && !main.equals(tokens))result=generator.tryTokens(tokens);
-        WordApi.check(result!=null,"사용 가능한 약어가 없습니다. 영문명 또는 약어 길이와 관용 약어를 확인하세요.");
         return result;
     }
     private boolean available(String s){

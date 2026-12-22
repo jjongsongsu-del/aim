@@ -300,9 +300,10 @@ class WordApi {
                 sheet.setColumnWidth(i,5500);header.createCell(i++).setCellValue(title);
             }
             int n=0;
+            var staged=data.stream().anyMatch(w->"TEMP".equals(w.statusCd()))?db.stagedIds(u.getName()):Set.<String>of();
             for(var w:data){
                 var row=sheet.createRow(++n);i=0;
-                for(var value:List.of(w.stdDivCd(),w.targetTypeCd(),w.wordNm(),w.engNm(),w.engAbbrNm(),w.classYn(),w.wordDesc(),w.statusCd(),w.applyDtm().toString()))
+                for(var value:List.of(w.stdDivCd(),w.targetTypeCd(),w.wordNm(),w.engNm(),w.engAbbrNm(),w.classYn(),w.wordDesc(),staged.contains(w.reqId())?"STAGED":w.statusCd(),w.applyDtm().toString()))
                     row.createCell(i++).setCellValue(value);
             }
             book.write(out);

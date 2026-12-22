@@ -190,6 +190,17 @@ export async function testWordRules(send, writer, admin, form, url, other, db) {
     );
     await p.locator('[data-check="available"]').waitFor();
     assert.ok(await addButton.isEnabled());
+    const options = p.getByRole("group", { name: "추천 영문약어" }).getByRole("button");
+    assert.equal(await options.count(), 5);
+    assert.equal(new Set(await options.allTextContents()).size, 5);
+    assert.equal(await options.first().getAttribute("aria-pressed"), "true");
+    await options.nth(1).click();
+    assert.equal(await abbr.inputValue(), await options.nth(1).innerText());
+    await abbr.fill("AMTX");
+    assert.equal(await p.locator('.suggestions [aria-pressed=true]').count(), 0);
+    await options.first().click();
+    assert.equal(await abbr.inputValue(), "RELCO");
+    await p.locator('[data-check="available"]').waitFor();
     await p.screenshot({ path: ".local/generate.png" });
     await p.locator(".detail textarea").first().fill("검증용 임시 항목");
     await click("임시저장");
@@ -201,9 +212,14 @@ export async function testWordRules(send, writer, admin, form, url, other, db) {
     await abbr.fill("RELCO");
     await click("신청 추가");
     await p.getByText("신청서 작성에 추가했습니다.").waitFor();
+    await p.locator(".detail .status.STAGED").waitFor();
+    const staged = await send("approval/requests?statusCd=STAGED&keyword=관계사", null, writer);
+    assert.ok(staged.content.some(r => r.staged && r.wordNm === "관계사"));
+    const saved = await send("approval/requests?statusCd=SAVED&keyword=관계사", null, writer);
+    assert.ok(!saved.content.some(r => r.wordNm === "관계사"));
     p.once("dialog", (dialog) => dialog.accept());
-    await click("임시저장 삭제");
-    await p.getByText("임시저장 항목을 삭제했습니다.").waitFor();
+    await click("항목 삭제");
+    await p.getByText("신청서에 담은 항목을 삭제했습니다.").waitFor();
     console.log(
       "PASS Chrome settings, exact word and abbreviation hints, generation and draft deletion",
     );

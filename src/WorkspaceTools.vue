@@ -4,6 +4,7 @@ import { Bell, Settings, LogOut } from "lucide-vue-next";
 import { useSession } from "./session";
 import DeliveryPanel from "./DeliveryPanel.vue";
 import WordPolicies from "./WordPolicies.vue";
+import References from "./References.vue";
 import FlowDesigner from "./FlowDesigner.vue";
 import { kinds } from "./catalog";
 const session = useSession();
@@ -23,6 +24,7 @@ const tabs = [
   "계정 등록",
   "발송 관리",
   "단어사전 기준",
+  "참조사전",
 ];
 const tab = ref(tabs[0]);
 const route = ref({
@@ -159,7 +161,7 @@ const roles = {
   <dialog
     ref="settings"
     class="toolsDialog"
-    :style="tab === tabs[6] ? { width: 'min(1040px, 94vw)' } : {}"
+    :style="{ width: tab === tabs[7] ? 'min(1100px, 94vw)' : 'min(1040px, 94vw)' }"
   >
     <div class="bar">
       <h2>표준관리 환경설정</h2>
@@ -346,6 +348,7 @@ const roles = {
         <button @click="save('source', source)">원본 등록</button>
       </template>
       <WordPolicies v-else-if="tab === tabs[6]" />
+      <References v-else-if="tab === tabs[7]" />
       <DeliveryPanel v-else-if="tab === tabs[5]" />
       <template v-else>
         <div class="attrs">

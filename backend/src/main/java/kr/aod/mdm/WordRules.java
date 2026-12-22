@@ -184,6 +184,20 @@ class WordRules {
         flow.require(u,"admin","writer");
         return ok(suggest(input,read(input.stdDivCd),reservations(input.stdDivCd,u.getName()),new HashSet<>()));
     }
+    @PostMapping("/standard/words/abbreviation-options")
+    Object options(Principal u,@RequestBody Input input){
+        flow.require(u,"admin","writer");
+        var policy=read(input.stdDivCd);
+        var existing=reservations(input.stdDivCd,u.getName());
+        var choices=new LinkedHashSet<String>();
+        while(choices.size()<5){
+            String next=nextChoice(input,policy,existing,choices);
+            if(next==null || !choices.add(next))break;
+        }
+        check(!choices.isEmpty(),NO_ABBR);
+        return ok(choices);
+    }
+    private static final String NO_ABBR="사용 가능한 약어가 없습니다. 영문명 또는 약어 길이와 관용 약어를 확인하세요.";
     record Reserved(String wordId,String name,String eng,String abbr){}
     Map<String,List<Reserved>> reservations(String div,String user){
         var result=new HashMap<String,List<Reserved>>();
@@ -198,6 +212,11 @@ class WordRules {
         return result;
     }
     String suggest(Input input,Policy policy,Map<String,List<Reserved>> existing,Set<String> inBatch){
+        String result=nextChoice(input,policy,existing,inBatch);
+        check(result!=null,NO_ABBR);
+        return result;
+    }
+    private String nextChoice(Input input,Policy policy,Map<String,List<Reserved>> existing,Set<String> inBatch){
         String eng=normalize(input.engNm);
         check(eng.length()<=160 && eng.matches("[A-Z0-9]+( [A-Z0-9]+)*"),"영문명에 영문, 숫자, 단어 사이 공백을 입력하세요.");
         var entry=policy.conventions().get(eng);

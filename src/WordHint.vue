@@ -7,7 +7,9 @@ const props = defineProps<{
   field: "wordNm" | "engNm" | "engAbbrNm";
   enabled: boolean;
   checked?: Match[];
+  options?: string[];
 }>();
+const emit = defineEmits<{ selectAbbr: [value: string] }>();
 const session = useSession();
 import type { Match } from "./wordCheck";
 const fallback = ref<Match[]>([]);
@@ -19,6 +21,7 @@ const matches = computed(() =>
   text = ref("");
 function typed(e: Event) {
   const el = e.target as HTMLInputElement;
+  if (!(el instanceof HTMLInputElement)) return;
   text.value = el.readOnly ? "" : el.value.trim();
 }
 watch(
@@ -76,12 +79,20 @@ watch(
 <template>
   <span
     class="wordInput"
+    :class="{ withOptions: options?.length }"
     @focusin="typed"
     @input="typed"
     @focusout="text = ''"
     @keydown.esc="text = ''"
   >
     <slot />
+    <span v-if="options?.length" class="suggestions" role="group" aria-label="추천 영문약어">
+      <button v-for="(option, i) in options" type="button" :key="option"
+        :aria-pressed="option === row.engAbbrNm"
+        @click.prevent="emit('selectAbbr', option)"
+        :title="i === 0 ? '최우선 추천' : undefined"
+      ><span v-if="i === 0" aria-label="최우선 추천">★</span>{{ option }}</button>
+    </span>
     <span class="bubble" v-if="matches.length" role="status" aria-live="polite">
       <span v-for="m in matches" class="match"
         ><strong>{{ m.name }}</strong
@@ -108,6 +119,38 @@ watch(
   width: 100%;
   min-width: 0;
 }
+.withOptions {
+  flex-direction: column;
+  align-self: start;
+}
+.withOptions :slotted(input) {
+  min-height: 34px;
+}
+.suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 5px;
+}
+.wordInput .suggestions button {
+  min-width: 0;
+  width: auto;
+  flex: 1 0 auto;
+  padding: 3px 7px;
+  height: auto;
+  font-size: 12px;
+  border: 1px solid #c2d1e6;
+  background: #f5f8fc;
+  color: #254369;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.suggestions button[aria-pressed="true"] {
+  background: #1857aa;
+  border-color: #1857aa;
+  color: white;
+}
+.withOptions .bubble { top: 38px; }
 .bubble {
   position: absolute;
   top: calc(100% + 7px);

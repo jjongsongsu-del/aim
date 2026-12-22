@@ -1,10 +1,10 @@
 export const kinds = {
   WORD: "단어",
-  FORBIDDEN: "금칙어",
-  SYNONYM: "이음동의어",
+  TERM: "용어",
   DOMAIN: "도메인",
   CODE: "코드",
-  TERM: "용어",
+  FORBIDDEN: "금칙어",
+  SYNONYM: "이음동의어",
 };
 export type Kind = keyof typeof kinds;
 export const resources = {
@@ -98,6 +98,7 @@ export function attributes(kind: Kind) {
 export type Detail = ReturnType<typeof attributes>;
 export type Row = {
   sheetId?: number;
+  staged?: boolean;
   applicantNm?: string;
   applicantDeptNm?: string;
   processor?: string;

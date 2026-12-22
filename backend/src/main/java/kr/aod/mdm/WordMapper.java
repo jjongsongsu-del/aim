@@ -11,6 +11,12 @@ interface WordMapper {
         APPLY_DTM, PROCESSED_DTM, PROCESSOR, REJECT_REASON, BASE_ID::text, TARGET_CD, DETAIL::text
         FROM TBED_WORD_REQUEST
         """;
+    String STAGED_IDS = """
+        SELECT req_id FROM mdm_sheet_item WHERE sheet_id IS NULL
+        UNION ALL SELECT unnest(ids) FROM mdm_sheet_draft WHERE applicant=#{user}
+        """;
+    @Select("SELECT req_id::text FROM tbed_word_request WHERE applicant=#{user} AND status_cd='TEMP' AND req_id IN ("+STAGED_IDS+")")
+    java.util.Set<String> stagedIds(String user);
     String FILTER = """
         WHERE (#{category}='' OR DETAIL->>'category'=#{category})
         AND (#{target}='' OR TARGET_CD=#{target})
@@ -20,7 +26,11 @@ interface WordMapper {
           OR (#{view}='pending' AND REQ_ID IN (SELECT req_id FROM tbst_turn WHERE owner_id=#{user}))
           OR (#{view}='history' AND WORD_ID::text=#{id} AND (STATUS_CD IN ('APPROVED','EXPIRED') OR APPLICANT=#{user} OR EXISTS (SELECT 1 FROM TBST_REVIEW v WHERE v.req_id=TBED_WORD_REQUEST.req_id AND v.owner_id=#{user}))))
         AND (#{div}='' OR STD_DIV_CD=#{div})
-        AND (#{status}='' OR STATUS_CD=#{status})
+        AND (#{status}='' OR STATUS_CD=#{status}
+          OR (#{view}='requests' AND STATUS_CD='TEMP' AND #{status} IN ('STAGED','SAVED')
+          AND (#{status}='STAGED') = (REQ_ID IN (
+        """ + STAGED_IDS + """
+          ))))
         AND (strpos(lower(WORD_NM),lower(#{q}))>0 OR strpos(lower(ENG_NM),lower(#{q}))>0
           OR strpos(lower(WORD_DESC),lower(#{q}))>0 OR strpos(lower(DETAIL->>'groupNm'),lower(#{q}))>0
           OR strpos(lower(DETAIL->>'infoType'),lower(#{q}))>0
