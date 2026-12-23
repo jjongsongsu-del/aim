@@ -1,4 +1,5 @@
 const { app, BrowserWindow, dialog } = require("electron");
+app.setName("AiM");
 const url = "http://127.0.0.1:18180";
 app.whenReady().then(async () => {
   let ready = false;
@@ -12,11 +13,12 @@ app.whenReady().then(async () => {
     await new Promise((r) => setTimeout(r, 1000));
   }
   if (!ready) {
-    dialog.showErrorBox("MDM", "서버를 먼저 시작해 주세요.");
+    dialog.showErrorBox("AiM", "서버를 먼저 시작해 주세요.");
     app.quit();
     return;
   }
   const win = new BrowserWindow({
+    icon: require("node:path").join(__dirname, "aim.png"),
     width: 1600,
     height: 950,
     minWidth: 1080,

@@ -363,7 +363,7 @@ async function generate() {
 }
 </script>
 <template>
-  <button v-if="!embedded" @click="open"><Database />메타데이터</button>
+  <button v-if="!embedded" @click="open"><Database />기존 정련 작업</button>
   <Teleport to="body" :disabled="embedded"
     ><component :is="embedded?'div':'dialog'"
       class="metaDialog"

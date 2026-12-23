@@ -1,4 +1,3 @@
-if (!$env:MDM_META_HOSTS) { $env:MDM_META_HOSTS = '127.0.0.1:15438,localhost:15438' }
 if (!$env:MDM_META_KEY) {
     if (!(Test-Path .local/meta.key)) {
         $key = New-Object byte[] 32

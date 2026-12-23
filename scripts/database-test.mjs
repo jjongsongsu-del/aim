@@ -37,6 +37,12 @@ export async function testDatabases(
       schemas: [a, b],
     };
     await send("databases/test", input, writer, 403);
+    const denied = await fetch(url+"databases/test",{
+      method:"POST", headers:admin, body:JSON.stringify({...input,host:"localhost"})
+    });
+    assert.equal(denied.status,400);
+    assert.match((await denied.json()).message,/MDM_META_HOSTS/);
+    console.log("PASS explicit DB endpoint restrictions and role check");
     const probe = await call("/test", input);
     assert.ok(probe.schemas.includes(a) && probe.schemas.includes(b));
     const id = await call("/save", input);

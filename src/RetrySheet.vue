@@ -8,6 +8,7 @@ import {
   ChevronLeft,
   ChevronRight,
 } from "lucide-vue-next";
+import RequestRoute from "./RequestRoute.vue";
 import WordHint from "./WordHint.vue";
 import GenerateAbbr from "./GenerateAbbr.vue";
 import TermSplit from "./TermSplit.vue";
@@ -19,6 +20,7 @@ import TermDomain from "./TermDomain.vue";
 const attributes=ref<InstanceType<typeof AttributesForm>>();
 const props = defineProps<{
   draft?: RetrySave;
+  prior?:{requestType?:string;lineId?:string};
   source: Line[];
   sheet?: number;
   title: string;
@@ -29,6 +31,7 @@ const emit = defineEmits<{
   submitted: [id: number];
 }>();
 const restored = props.draft?.data;
+const requestType=ref(restored?.requestType??props.prior?.requestType??"STANDARD"),line=ref((restored?restored.lineId:props.prior?.lineId)||""),routeValid=ref(false);
 const savedItems = new Map(restored?.items.map((i) => [i.origin, i]));
 const savedAt = ref(props.draft?.savedAt);
 const revision = ref(restored?.revision);
@@ -82,6 +85,7 @@ const changed = (i: number) => original.value[i] !== JSON.stringify(item(i));
 const baseline = ref({
   title: title.value,
   note: note.value,
+  requestType: requestType.value,line:line.value,
   active: restored?.active ?? props.source[index.value].reqId,
 });
 const selectionChanged = ref(
@@ -92,6 +96,7 @@ const selectionChanged = ref(
 const dirty = computed(
   () =>
     selectionChanged.value ||
+    baseline.value.requestType!==requestType.value || baseline.value.line!==line.value ||
     baseline.value.title !== title.value ||
     baseline.value.note !== note.value ||
     baseline.value.active !== props.source[index.value].reqId ||
@@ -117,6 +122,7 @@ async function save() {
     const active = props.source[index.value].reqId;
     const result: RetrySave = await api.call("sheets/retry-draft", {
       sheet: props.sheet,
+      requestType:requestType.value,lineId:line.value||null,
       title: title.value,
       note: note.value,
       active,
@@ -125,7 +131,7 @@ async function save() {
     });
     revision.value = result.data.revision;
     savedAt.value = result.savedAt;
-    baseline.value = { title: title.value, note: note.value, active };
+    baseline.value = { requestType:requestType.value,line:line.value,title: title.value, note: note.value, active };
     original.value = snapshot();
     selectionChanged.value = false;
     emit("saved", result);
@@ -225,6 +231,7 @@ async function submit() {
     const id = await api.call("sheets/resubmit", {
       revision: revision.value,
       sheet: props.sheet,
+      requestType:requestType.value,lineId:line.value||null,
       title: title.value.trim(),
       note: note.value.trim(),
       items,
@@ -265,6 +272,7 @@ async function submit() {
             placeholder="반려 사유에 대한 조치 내용을 입력하세요"
         /></label>
       </div>
+      <RequestRoute v-model:request-type="requestType" v-model:line="line" :items="source" @valid="routeValid=$event"/>
       <div class="workspace">
         <div class="side">
           <strong>재신청 대상 · {{ rows.length }}건</strong>
@@ -417,7 +425,7 @@ async function submit() {
         ><button
           class="primary"
           :disabled="
-            busy || loading || !title.trim() || !catalogs[active.stdDivCd]
+            busy || loading || !routeValid || !title.trim() || !catalogs[active.stdDivCd]
           "
           @click="submit"
         >
@@ -460,8 +468,9 @@ async function submit() {
 .retryBody {
   height: calc(100% - 58px);
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
 }
+.routing { margin: 0 17px 10px; }
 .workspace {
   display: grid;
   grid-template-columns: 245px minmax(0, 1fr);

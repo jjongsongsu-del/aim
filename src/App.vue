@@ -1,9 +1,13 @@
 <script setup lang="ts">
+import DeletionImpacts from "./DeletionImpacts.vue";
+import DeletionCheck from "./DeletionCheck.vue";
+import AimLogin from "./AimLogin.vue";
 import StageButton from "./StageButton.vue";
+import StandardCheck from "./StandardCheck.vue";
 import WordBatch from "./WordBatch.vue";
 import SheetBoard from "./SheetBoard.vue";
 import SheetDesk from "./SheetDesk.vue";
-import Metadata from "./Metadata.vue";
+import GenerationDesk from "./GenerationDesk.vue";
 import DatabaseDesk from "./DatabaseDesk.vue";
 import WorkspaceTools from "./WorkspaceTools.vue";
 import AdminWorkspace from "./AdminWorkspace.vue";
@@ -20,8 +24,7 @@ import {
   type GridApi,
 } from "ag-grid-community";
 import {
-  Layers,
-  LayoutDashboard, Database, Boxes, GitBranch, ShieldCheck,
+  LayoutDashboard, Database, WandSparkles, Boxes, GitBranch, ShieldCheck,
   Settings,
   Table2,
   BookOpen,
@@ -31,6 +34,7 @@ import {
   Plus,
   Download,
   RefreshCw,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   UserRound,
@@ -80,6 +84,11 @@ import {
   warnings,
 } from "./catalog";
 const initial = ref("");
+const initialsExpanded = ref(false);
+function resetInitials() {
+  initial.value = "";
+  initialsExpanded.value = false;
+}
 const initialGroups = ["ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ", "abcdefghijklmnopqrstuvwxyz", "0123456789"];
 const target = ref<Kind | "">("");
 const group = ref("");
@@ -159,7 +168,7 @@ function changeKind(k: Kind) {
 function changeTarget(k: Kind | "") {
   if (!leave()) return;
   run(async () => {
-    initial.value = "";
+    resetInitials();
     target.value = k;
     page.value = 0;
     group.value = "";
@@ -170,7 +179,7 @@ function changeTarget(k: Kind | "") {
 }
 function openStandard(result: { kind: Kind; reqId: string; listPage: number }) {
   run(async () => {
-    initial.value = "";
+    resetInitials();
     target.value = result.kind;
     group.value = filter.value = query.value = "";
     page.value = result.listPage;
@@ -225,9 +234,7 @@ const views = {
   pending: "결재 대기",
 };
 const divisions = computed(() => session.divisions);
-const account = ref(""),
-  password = ref(""),
-  initialized = ref(false);
+const initialized = ref(false);
 const timeline = ref<{ route: any[]; events: any[] }>({
   route: [],
   events: [],
@@ -265,8 +272,7 @@ function logout() {
     session.role = "";
     reset("requests");
     items.value = [];
-    account.value = "";
-    password.value = "";
+    error.value = msg.value = "";
   }
 }
 function display(v: unknown) {
@@ -278,7 +284,7 @@ function display(v: unknown) {
 }
 const states: Record<string, string> = {
   TEMP: "임시저장",
-  STAGED: "신청서 담김",
+  STAGED: "신청대기",
   IN_REVIEW: "검토중",
   EXPIRED: "만료",
   APPLIED: "신청",
@@ -368,9 +374,64 @@ const theme = themeQuartz.withParams({
   columnBorder: { color: "#edf0f5" },
   cellHorizontalPadding: 12,
 });
+const deleting=ref(false);
+const deletionImpacts=ref<InstanceType<typeof DeletionImpacts>>();
+const deletions=ref(new Map<string,Row>());
+const canDeleteMany=computed(()=>view.value==="words" && writer.value &&
+  ["WORD","TERM","DOMAIN","CODE"].includes(target.value) &&
+  (!session.standard || session.requestDivisions.includes(session.standard)));
+function stopDeletion(){
+  deleting.value=false;
+  deletions.value.clear();
+  anchor=null;
+}
+watch([view,target,()=>session.standard,()=>session.token,canDeleteMany],stopDeletion);
+function allowedDeletion(r:Row){
+  return !!r.reqId && session.requestDivisions.includes(r.stdDivCd);
+}
+function marked(r:Row){return deletions.value.has(r.reqId!);}
+function toggleDeletions(list:Row[]){
+  if(!deleting.value||busy.value)return;
+  const eligible=list.filter(allowedDeletion);
+  const remove=eligible.every(marked);
+  for(const row of eligible){
+    if(remove)deletions.value.delete(row.reqId!);
+    else deletions.value.set(row.reqId!,row);
+  }
+  error.value="";
+  gridApi?.redrawRows();
+}
+const checkParams={
+  pageRows:()=>rows.value,allowed:allowedDeletion,selected:marked,toggle:toggleDeletions
+};
+const deletionColumn:ColDef<Row>={
+  colId:"deletion",headerName:"선택",pinned:"left",sortable:false,resizable:false,
+  minWidth:44,maxWidth:44,cellClass:"deletionCheck",
+  headerComponent:DeletionCheck,headerComponentParams:checkParams,
+  cellRenderer:DeletionCheck,cellRendererParams:checkParams,
+  suppressKeyboardEvent:e=>e.event.key===" " && e.event.target instanceof HTMLInputElement
+};
+function clearDeletions(){
+  deletions.value.clear();
+  gridApi?.redrawRows();
+  error.value="";
+}
+function stageDeletions(){
+  const ids=Array.from(deletions.value.keys());
+  if(!canDeleteMany.value||!ids.length||!deleting.value||!deletionImpacts.value?.ready)return;
+  const remaining=deletionImpacts.value.remaining.length;
+  const hint=remaining?"선택하지 않은 참조 표준 "+remaining+"건이 있습니다. 제출 전 참조 해제 또는 함께 삭제 신청이 필요합니다.\n":"";
+  if(!confirm(hint+"선택한 표준 "+ids.length+"건을 삭제 신청으로 신청대기에 추가할까요?\n신청서를 제출하고 최종 승인되면 표준 조회에서 제외됩니다."))return;
+  run(async()=>{
+    const result=await session.call("sheets/stage-deletions/mixed",ids);
+    stopDeletion();
+    notify("삭제 신청 "+result.count+"건을 신청대기에 추가했습니다. 표준 신청에서 신청서를 작성하세요.");
+  });
+}
 const columns = computed<ColDef<Row>[]>(
   () =>
     [
+      ...(deleting.value?[deletionColumn]:[]),
       {
         headerName: "표준구분",
         field: "stdDivCd",
@@ -406,8 +467,12 @@ const columns = computed<ColDef<Row>[]>(
                 ]),
             { headerName: "영문약어명", field: "engAbbrNm", minWidth: 103 },
             ...(catalogKind.value === "WORD" ? [{
-              headerName: "분류어 여부", field: "classYn", minWidth: 100,
-              valueFormatter: ({value}: {value:string}) => value === "Y" ? "예" : "아니요",
+              headerName: "분류어", field: "classYn", minWidth: 84,
+              headerClass: "classifierHeader",
+              cellClass: "classifierCell",
+              valueFormatter: ({ value }: { value: string }) => value === "Y" ? "분류" : "",
+              cellRenderer: ({ value }: { value: string }) =>
+                value === "Y" ? '<span class="classifierBadge">분류</span>' : "",
             }] : []),
             ...active(session.schemas[catalogKind.value]).map(f=>({
               headerName:f.head,colId:"custom-"+f.id,minWidth:130,
@@ -448,6 +513,10 @@ let anchor: { row: number; col: number } | null = null;
 let gridApi: GridApi<Row> | undefined;
 function selectCell(e: CellClickedEvent<Row>) {
   if (busy.value || e.rowIndex === null) return;
+  if(deleting.value){
+    if(e.data && !(e.event?.target instanceof HTMLInputElement))toggleDeletions([e.data]);
+    return;
+  }
   const cols = e.api.getAllDisplayedColumns();
   const col = cols.indexOf(e.column);
   if ((e.event as MouseEvent)?.shiftKey && anchor) {
@@ -504,6 +573,21 @@ async function run(fn: () => Promise<void>) {
     busy.value = false;
   }
 }
+const generationOpen = ref(false);
+const generationPanel = ref<InstanceType<typeof GenerationDesk>>();
+function openGeneration() {
+  if (generationOpen.value || busy.value || !leave()) return;
+  reset("words");
+  board.value = true;
+  generationOpen.value = true;
+}
+const checkOpen = ref(false);
+function openCheck() {
+  if (checkOpen.value || busy.value || !leave()) return;
+  reset("words");
+  board.value=true;
+  checkOpen.value=true;
+}
 const batchOpen = ref(false);
 const batchPanel = ref<InstanceType<typeof WordBatch>>();
 function openBatch() {
@@ -524,6 +608,7 @@ function staged(id: string) {
 }
 function leave() {
   if(adminOpen.value&&adminPanel.value&&!adminPanel.value.leave())return false;
+  if (generationOpen.value) return generationPanel.value?.leave() ?? true;
   if (database.value) return dbDesk.value?.canLeave() ?? true;
   if (batchOpen.value) return batchPanel.value?.leave() ?? true;
   return !dirty.value || window.confirm("저장하지 않은 변경사항을 버릴까요?");
@@ -622,11 +707,14 @@ function work(create = false) {
   });
 }
 function reset(v: View) {
-  initial.value = "";
+  stopDeletion();
+  resetInitials();
   home.value = false;
   database.value=undefined;
   initialStatus.value = "";
   adminOpen.value=false;
+  generationOpen.value = false;
+  checkOpen.value = false;
   batchOpen.value = false;
   editingDraft.value = undefined;
   if (v === "words" && target.value === "") target.value = "WORD";
@@ -668,17 +756,17 @@ function login(role: string, pass?: string) {
   if (leave())
     run(async () => {
       await session.login(role, pass);
-      password.value = "";
       enterHome();
     });
 }
-const desk = ref<{ review: boolean; id?: number | string }>();
-function openDesk(id?: number | string) {
+const desk = ref<{ review: boolean; id?: number | string; itemIds?:string[] }>();
+function openDesk(id?: number | string,itemIds?:string[]) {
   if (!leave()) return;
   dirty.value = false;
   desk.value = {
     review: view.value === "pending",
-    id: id ?? editingDraft.value,
+    id: itemIds ? undefined : id ?? editingDraft.value,
+    itemIds,
   };
 }
 function editLine(row: Row, draft?: string) {
@@ -787,7 +875,7 @@ function discard() {
     !f.reqId ||
     f.statusCd !== "TEMP" ||
     !confirm(
-      (f.staged ? "신청서에 담은 ‘" : "임시저장한 ‘") +
+      (f.staged ? "신청대기 중인 ‘" : "임시저장한 ‘") +
         f.wordNm +
         "’ 항목을 삭제하시겠습니까? 작성 중인 일반 신청서에서도 이 항목이 빠집니다.",
     )
@@ -800,7 +888,7 @@ function discard() {
     dirty.value = false;
     await load();
     await catalog();
-    notify(f.staged ? "신청서에 담은 항목을 삭제했습니다." : "임시저장 항목을 삭제했습니다.");
+    notify(f.staged ? "신청대기 항목을 삭제했습니다." : "임시저장 항목을 삭제했습니다.");
   });
 }
 function save(state: string) {
@@ -843,7 +931,7 @@ function save(state: string) {
     await load(result.reqId);
     await catalog();
     notify(
-      state === "TEMP" ? "임시저장했습니다." : f.staged ? "신청서 항목을 수정했습니다." : "신청서 작성에 추가했습니다.",
+      state === "TEMP" ? "임시저장했습니다." : f.staged ? "신청서 항목을 수정했습니다." : "신청대기에 추가했습니다.",
     );
   });
 }
@@ -962,7 +1050,7 @@ function download() {
 onMounted(async () => {
   try {
     session.local = (await (await fetch("/api/v1/mode")).json()).data;
-    if (session.local) login("writer");
+    if (session.local && !new URLSearchParams(location.search).has("login")) await login("writer");
   } catch {
     error.value = "서버 연결을 확인하세요.";
   } finally {
@@ -972,28 +1060,11 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div v-if="initialized && !session.token" class="signin">
-    <form @submit.prevent="login(account, password)">
-      <h1>MDM 표준관리</h1>
-      <label
-        >아이디<input autocomplete="username" v-model.trim="account" required
-      /></label>
-      <label
-        >비밀번호<input
-          type="password"
-          autocomplete="current-password"
-          v-model="password"
-          required /></label
-      ><button class="primary">로그인</button>
-      <button v-if="session.local" type="button" @click="login('writer')">
-        개발 계정 사용
-      </button>
-    </form>
-  </div>
+  <AimLogin v-if="initialized && !session.token" :busy="busy" :error="error" :local="session.local" @login="login" />
   <template v-if="session.token && session.role">
     <header class="compactNav">
       <div class="brand">
-        <Layers :size="30" color="#3769d7" :stroke-width="2.6" />MDM
+        <img src="/aim.svg" alt="" width="32" height="32" title="Ai MetaData Management System" />AiM
       </div>
       <nav>
         <button :class="{active: home && !adminOpen}" @click="goHome">
@@ -1019,16 +1090,18 @@ onMounted(async () => {
       </button>
     </header>
     <div v-if="standardArea" class="workNav" aria-label="표준사전관리 하위 메뉴">
+      <button :class="{on:view==='words'&&!checkOpen&&!generationOpen}" @click="open('words')"><BookOpen/>표준 조회</button>
       <button v-if="writer" :class="{on:view==='requests'&&!batchOpen}" @click="open('requests')"><FilePenLine/>표준 신청</button>
-      <button :class="{on:view==='words'}" @click="open('words')"><BookOpen/>표준 조회</button>
-      <button v-if="writer" :class="{on:batchOpen}" @click="openBatch"><Table2/>표준 일괄 작업</button>
+      <button v-if="writer" :class="{on:batchOpen}" @click="openBatch"><Table2/>표준 일괄작업</button>
+      <button :class="{on:checkOpen}" @click="openCheck"><ListChecks/>표준 점검</button>
+      <button v-if="writer" :class="{on:generationOpen}" @click="openGeneration"><WandSparkles/>표준 자동생성</button>
       <button v-if="session.canReview" :class="{on:view==='pending'}" @click="open('pending')"><ListChecks/>결재 대기</button>
-      <Metadata v-if="writer" :key="session.token" @saved="!dirty && !board && search()"/>
     </div>
     <SheetDesk
       v-if="desk"
       :review="desk.review"
       :initial="desk.id"
+      :item-ids="desk.itemIds"
       @close="desk = undefined"
       @changed="!batchOpen && showBoard($event)"
       @edit="editLine"
@@ -1040,6 +1113,8 @@ onMounted(async () => {
         @pending="open('pending')" @inbox="tools?.showInbox()"
         @schemas="openDatabase($event)" @sync="openDatabase(undefined,true)" @batch="openBatch" />
       <DatabaseDesk v-else-if="database" embedded inventory ref="dbDesk" :key="session.token+session.canAdmin+(session.canAdmin?'':session.accessVersion)" :initial-system="database.system" :initial-history="database.history" />
+      <GenerationDesk v-else-if="generationOpen" ref="generationPanel" :key="session.token" />
+      <StandardCheck v-else-if="checkOpen" :active="!adminOpen" />
       <WordBatch v-else-if="batchOpen" ref="batchPanel" @staged="staged" />
       <SheetBoard
         v-else-if="board"
@@ -1099,7 +1174,13 @@ onMounted(async () => {
                 }}
               </h2>
               <b>{{ total.toLocaleString() }}건</b>
-              <div class="end">
+              <div v-if="deleting" class="end">
+                <button @click="stopDeletion"><X/>취소</button>
+                <button class="primary" :disabled="!deletions.size||busy||deletions.size>500||!deletionImpacts?.ready" @click="stageDeletions">
+                  <Trash2/>삭제 신청추가 ({{deletions.size}}건)
+                </button>
+              </div>
+              <div v-else class="end">
                 <Bulk
                   v-if="view === 'requests'"
                   @saved="
@@ -1117,16 +1198,26 @@ onMounted(async () => {
                   class="primary"
                   @click="start()"
                 >
-                  <Plus />신규
+                  <Plus />{{view==="requests"?"신청항목추가":"신규"}}
+                </button>
+                <button v-if="canDeleteMany" class="multipleDelete" :disabled="!rows.length||busy" @click="deleting=true;anchor=null;msg=''">
+                  <Trash2/>다중삭제
                 </button>
               </div>
             </div>
             <div v-if="view==='words' && ['WORD','TERM'].includes(catalogKind)" class="initials" role="group" aria-label="첫 글자 검색">
-              <button :disabled="busy" :aria-pressed="!initial" @click="initial=''; search()">전체</button>
-              <span v-for="letters in initialGroups" :key="letters">
+              <div v-for="(letters, index) in initialGroups" :key="letters"
+                v-show="index === 0 || initialsExpanded" :id="'initials-' + index" class="initialRow">
+                <button v-if="index === 0" class="allInitials" :disabled="busy" :aria-pressed="!initial"
+                  @click="initial=''; search()">전체</button>
                 <button v-for="letter in letters" :key="letter" :disabled="busy" :aria-pressed="initial===letter"
                   @click="initial=initial===letter?'':letter; search()">{{ letter }}</button>
-              </span>
+                <button v-if="index === 0" class="toggleInitials" :aria-expanded="initialsExpanded"
+                  aria-controls="initials-1 initials-2" @click="initialsExpanded = !initialsExpanded">
+                  <b v-if="!initialsExpanded && initial && !letters.includes(initial)">{{ initial }}</b>
+                  {{ initialsExpanded ? "접기" : "펼치기" }}<ChevronDown />
+                </button>
+              </div>
             </div>
             <form class="filters" @submit.prevent="search()">
               <select
@@ -1176,7 +1267,7 @@ onMounted(async () => {
                   query = '';
                   filter = '';
                   group = '';
-                  initial = '';
+                  resetInitials();
                   search();
                 "
               >
@@ -1197,7 +1288,7 @@ onMounted(async () => {
               :rowHeight="41"
               :headerHeight="39"
               :getRowId="(p) => p.data.reqId!"
-              :rowClassRules="{ picked: (p) => p.data?.reqId === selected }"
+              :rowClassRules="{ picked: (p) => deleting ? !!p.data && marked(p.data) : p.data?.reqId === selected }"
               :enableCellTextSelection="true"
               :ensureDomOrder="true"
               :localeText="{ noRowsToShow: '조회된 데이터가 없습니다.' }"
@@ -1206,7 +1297,7 @@ onMounted(async () => {
               @cell-clicked="selectCell"
             />
             <small class="copyHelp"
-              >첫 셀 클릭 후 Shift + 끝 셀 클릭으로 범위 복사</small
+              >{{deleting?"행을 누르면 선택됩니다. 상단 체크박스로 현재 페이지를 전체 선택할 수 있습니다.":"첫 셀 클릭 후 Shift + 끝 셀 클릭으로 범위 복사"}}</small
             >
             <div class="pager">
               <button :disabled="page === 0" @click="search(page - 1)">
@@ -1220,7 +1311,17 @@ onMounted(async () => {
               </button>
             </div>
           </article>
-          <article class="detail">
+          <article v-if="deleting" class="deletionPreview" aria-label="삭제 신청 대상">
+            <div class="bar">
+              <h2><Trash2/>삭제 신청 대상</h2><b aria-live="polite">{{deletions.size}}건</b>
+              <button class="end" :disabled="!deletions.size" @click="clearDeletions">전체 해제</button>
+            </div>
+            <p>선택한 항목을 참조하는 표준도 함께 선택할 수 있습니다. 중복 항목은 한 번만 추가되며 최종 승인 후 삭제됩니다.</p>
+            <p v-if="deletions.size>500" role="alert">한 번에 최대 500건까지 추가할 수 있습니다.</p>
+            <div v-if="!deletions.size" class="empty"><ListChecks/>왼쪽 목록에서 삭제할 {{kinds[catalogKind]}} 항목을 선택하세요.</div>
+            <DeletionImpacts v-else ref="deletionImpacts" :selection="deletions" @toggle="toggleDeletions"/>
+          </article>
+          <article v-else class="detail">
             <div class="bar">
               <h2>
                 <FileText />{{
@@ -1624,7 +1725,7 @@ onMounted(async () => {
     </dialog>
 
   </template>
-  <div v-if="error || msg" role="alert" class="toast" :class="{ error }">
+  <div v-if="session.token && (error || msg)" role="alert" class="toast" :class="{ error }">
     <CheckCircle2 v-if="!error" />{{ error || msg
     }}<button
       @click="

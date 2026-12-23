@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+const sheetNumber = (board, id) => board.locator(".listing .number").filter({hasText:new RegExp("^"+id+"$")});
+const closeDetail = board => board.getByRole("button",{name:"신청서 상세 닫기"}).click();
 export async function testSheets(send, writer, reviewer, alternate) {
   const baseline=(await send("dashboard",undefined,reviewer)).tasks.pending;
   const add = (resource, wordNm, engAbbrNm, detail = {}) =>
@@ -108,7 +110,7 @@ export async function testSheets(send, writer, reviewer, alternate) {
     await board.getByLabel("신청서 상태").selectOption("draft");
     const resume = board.getByRole("button", { name: "이어서 작성" });
     await resume.waitFor();
-    await board.locator(".items tbody tr").nth(3).waitFor();
+    await board.locator(".listing tbody tr").getByText("4",{exact:true}).waitFor();
     await p.screenshot({ path: ".local/form-draft.png" });
     await board.getByRole("button", { name: "신청서 작성" }).click();
     await compose.getByLabel("신청서 제목").fill("삭제할 초안");
@@ -116,11 +118,11 @@ export async function testSheets(send, writer, reviewer, alternate) {
     await p.keyboard.press("Escape");
     await compose.waitFor({ state: "hidden" });
     await board
-      .locator("tr[aria-selected=true]")
+      .locator(".listing tbody tr")
       .getByText("삭제할 초안")
       .waitFor();
     assert.equal((await drafts()).length, 2);
-    await board.getByRole("button", { name: "초안 삭제" }).click();
+    await board.locator(".listing tr").filter({hasText:"삭제할 초안"}).getByRole("button", { name: "초안 삭제" }).click();
     await board.getByText(/임시저장 신청서를 삭제했습니다/).waitFor();
     assert.equal((await drafts()).length, 1);
     await resume.click();
@@ -142,41 +144,39 @@ export async function testSheets(send, writer, reviewer, alternate) {
       "PASS application drafts save, rollback, conflict, reload, delete, resume and submit",
     );
     await click("신청서 닫기");
+    await click("정보 표준 신규 등록");
     const selected = p.locator(
-      ".board article:first-child tbody tr[aria-selected=true]",
+      ".board .listing tbody tr[aria-selected=true]",
     );
     await p.locator(".board .items tbody tr").nth(3).waitFor();
     assert.deepEqual(
-      (await selected.locator("td").allTextContents()).slice(4),
+      (await selected.locator("td").allTextContents()).slice(5),
       ["4", "0", "0", "0", "4", "0"],
     );
     await click("용어 1");
     assert.equal(await p.locator(".board .items tbody tr").count(), 1);
     await p.locator(".board .route .step").nth(1).waitFor();
     await p.screenshot({ path: ".local/board-writer.png" });
+    await closeDetail(board);
     await p.getByLabel("개발 계정 전환").selectOption("reviewer");
     await p.locator(".taskList button").filter({hasText:"결재 대기"}).filter({hasText:(baseline+1)+"건"}).click();
+    await click("정보 표준 신규 등록");
     await p.locator(".board .items tbody tr").nth(3).waitFor();
     await p.locator(".board .items tbody tr").last().click();
     await p.screenshot({ path: ".local/board-review.png" });
-    await click("신청서 결재");
-    await pick.check();
-    await p
-      .locator("dialog.sheet")
-      .getByPlaceholder(/반려 사유/)
-      .last()
-      .fill("구성 단어를 보완해 주세요.");
+    await board.getByLabel("연결검증 단어 선택").check();
+    await board.getByLabel("일괄 반려 사유").fill("구성 단어를 보완해 주세요.");
     await p.screenshot({ path: ".local/sheet-review.png" });
     assert.ok(
       await p
-        .locator("dialog.sheet")
+        .locator("dialog.sheetDetail")
         .getByRole("button", { name: "선택 반려" })
         .isDisabled(),
     );
     await click("연관 항목 포함");
     assert.ok(
       await p
-        .locator("dialog.sheet")
+        .locator("dialog.sheetDetail")
         .getByLabel("연결검증 용어 선택")
         .isChecked(),
     );
@@ -226,7 +226,7 @@ export async function testSheets(send, writer, reviewer, alternate) {
       await page.getByRole("button", {name:"결재 대기",exact:true}).click();
       const board = page.locator("main>.board");
       await board.getByRole("heading", { name: "결재 대기 목록" }).waitFor();
-      await board.getByText("#" + sheet, { exact: true }).click();
+      await sheetNumber(board,sheet).click();
       await board.locator(".items tbody tr").first().waitFor();
       await fn(page, board, (name) =>
         board.getByRole("button", { name, exact: true }),
@@ -250,9 +250,9 @@ export async function testSheets(send, writer, reviewer, alternate) {
     assert.deepEqual(
       (
         await board
-          .locator("article:first-child tr[aria-selected=true] td")
+          .locator(".listing tr[aria-selected=true] td")
           .allTextContents()
-      ).slice(4),
+      ).slice(5),
       ["4", "2", "0", "2", "0"],
     );
   });
@@ -266,14 +266,14 @@ export async function testSheets(send, writer, reviewer, alternate) {
   await onBoard(n, async (page, board, button) => {
     await board.getByLabel("연결검증 단어 선택").check();
     assert.ok(await button("선택 반려").isDisabled());
-    await board.getByLabel("반려 사유").fill("단어 수정");
+    await board.getByLabel("일괄 반려 사유").fill("단어 수정");
     assert.ok(await button("선택 반려").isDisabled());
     await button("연관 항목 포함").click();
     assert.ok(await board.getByLabel("연결검증 용어 선택").isChecked());
     await page.screenshot({ path: ".local/direct-review.png" });
     await button("선택 반려").click();
     await board.getByText(/2건 반려 처리 완료/).waitFor();
-    assert.equal(await board.getByText("#" + n, { exact: true }).count(), 0);
+    assert.equal(await sheetNumber(board,n).count(), 0);
   });
   assert.deepEqual(await counts(), [4, 2, 2, 0, 0]);
   assert.equal((await send("dashboard")).tasks.rejected,2);
@@ -347,7 +347,7 @@ export async function testSheets(send, writer, reviewer, alternate) {
     await rp.goto("http://127.0.0.1:18184");
     await rp.getByRole("button", {name:"표준 신청",exact:true}).click();
     const board = rp.locator("main>.board");
-    await board.getByText("#" + n, { exact: true }).click();
+    await sheetNumber(board,n).click();
     const button = (name) => rp.getByRole("button", { name, exact: true });
     await board.getByLabel("연결검증 용어 선택").check();
     assert.ok(await board.getByLabel("검증코드 코드 선택").isDisabled());
@@ -385,7 +385,7 @@ export async function testSheets(send, writer, reviewer, alternate) {
     assert.equal((await send("sheets")).length, 1);
     await rp.reload();
     await button("표준 신청").click();
-    await board.getByText("#" + n, { exact: true }).click();
+    await sheetNumber(board,n).click();
     await button("재신청 이어서 작성").waitFor();
     assert.equal(await board.locator(".items tbody input:checked").count(), 2);
     const latest = (await send(path)).retry.data;
@@ -403,15 +403,14 @@ export async function testSheets(send, writer, reviewer, alternate) {
       await button("표준 신청").click();
       await board.getByLabel("신청서 상태").selectOption("draft");
       const table = board.getByRole("table", { name: "신청서 목록" });
-      await table.getByText("일반 신청", { exact: true }).waitFor();
-      await table.locator("tbody").getByText("재신청", { exact: true }).click();
-      await board.getByText("원 신청서 #" + n, { exact: true }).waitFor();
+      await table.locator(".sub").filter({hasText:/^일반 신청/}).waitFor();
+      await table.locator(".sub").filter({hasText:/^재신청/}).waitFor();
       assert.equal(await table.locator("tbody tr").count(), 2);
-      assert.equal(await board.locator(".items tbody tr").count(), 2);
+      await table.getByText("정보 표준 단어·용어 보완",{exact:true}).waitFor();
     };
     await showDrafts();
     await rp.screenshot({ path: ".local/mixed-drafts.png" });
-    await button("초안 삭제").click();
+    await board.locator(".listing tr").filter({hasText:"정보 표준 단어·용어 보완"}).getByRole("button",{name:"초안 삭제"}).click();
     await board.getByText(/재신청 초안을 삭제했습니다/).waitFor();
     const retained = await send(path);
     assert.equal(retained.retry.data, undefined);
@@ -422,7 +421,7 @@ export async function testSheets(send, writer, reviewer, alternate) {
     assert.ok(retained.rows.find((r) => r.reqId === a.reqId).retryDraft);
     await send("sheets/retry-draft", { ...latest, revision: null });
     await showDrafts();
-    await button("이어서 작성").click();
+    await button("정보 표준 단어·용어 보완").click();
     assert.equal(
       await modal.getByLabel("새 신청서 제목").inputValue(),
       "정보 표준 단어·용어 보완",
@@ -452,6 +451,7 @@ export async function testSheets(send, writer, reviewer, alternate) {
     console.log(
       "PASS mixed drafts, retry delete, source preservation, resume and isolated cleanup",
     );
+    await button("정보 표준 단어·용어 보완").click();
     await board.locator(".items tbody tr").nth(1).waitFor();
     assert.equal(await board.locator(".items tbody tr").count(), 2);
     await verifyRetryComparison(
@@ -616,10 +616,11 @@ export async function testSheets(send, writer, reviewer, alternate) {
     await w.goto("http://127.0.0.1:18184");
     await w.getByRole("button", {name:"표준 신청",exact:true}).click();
     const board = w.locator("main>.board");
-    await board.getByText("#" + n, { exact: true }).click();
+    await sheetNumber(board,n).click();
     await board.locator(".items tbody tr").filter({ hasText: "용어" }).click();
     await board.getByText("반려 사유 · 단어 수정").waitFor();
     await w.screenshot({ path: ".local/board-result.png" });
+    await closeDetail(board);
     await board.getByLabel("신청서 상태").selectOption("rejected");
     assert.equal(
       await board.locator("article:first-child tbody tr").count(),
@@ -696,7 +697,7 @@ export async function testSheets(send, writer, reviewer, alternate) {
     await page.goto("http://127.0.0.1:18184");
     await page.getByRole("button", {name:"표준 신청",exact:true}).click();
     const board = page.locator("main>.board");
-    await board.getByText("#" + firstSheet, { exact: true }).click();
+    await sheetNumber(board,firstSheet).click();
     await board.getByRole("button", { name: "전체 이력", exact: true }).click();
     const modal = page.getByRole("dialog", { name: "전체 신청 이력" });
     await modal
@@ -783,6 +784,7 @@ export async function testSheets(send, writer, reviewer, alternate) {
       .filter({ hasText: "회원 관리 표준 정비" });
     const items = board.locator(".items tbody tr");
     async function verifyCount(label, n, names) {
+      if(await board.locator("dialog.sheetDetail[open]").count())await closeDetail(board);
       await entry
         .getByRole("button", { name: label + " " + n + "건", exact: true })
         .click();
@@ -855,7 +857,7 @@ export async function testSheets(send, writer, reviewer, alternate) {
     await page.goto("http://127.0.0.1:18184");
     await page.getByRole("button", {name:"표준 신청",exact:true}).click();
     const board = page.locator("main>.board");
-    await board.getByText("#" + originalSheet, { exact: true }).click();
+    await sheetNumber(board,originalSheet).click();
     await board.getByRole("button", { name: "신청서 전체 이력" }).click();
     const trail = page.getByRole("dialog", { name: "신청서 전체 이력" });
     const pairEdge = trail.locator(
@@ -978,6 +980,7 @@ export async function testSheets(send, writer, reviewer, alternate) {
     await metric.click();
     await board.getByRole("button", { name: "재신청 이어서 작성" }).waitFor();
     assert.equal(await items.locator("tbody input:checked").count(), 2);
+    await closeDetail(board);
     await board.getByLabel("신청서 상태").selectOption("draft");
     await board
       .getByRole("button", { name: "이어서 작성", exact: true })
@@ -1033,7 +1036,7 @@ export async function testSheets(send, writer, reviewer, alternate) {
     await fp.goto("http://127.0.0.1:18184");
     await fp.getByRole("button", {name:"표준 신청",exact:true}).click();
     const board = fp.locator("main>.board");
-    await board.getByText("#" + leftId, { exact: true }).click();
+    await sheetNumber(board,leftId).click();
     await board.getByRole("button", { name: "신청서 전체 이력" }).click();
     const trail = fp.getByRole("dialog", { name: "신청서 전체 이력" });
     const node = (id) =>

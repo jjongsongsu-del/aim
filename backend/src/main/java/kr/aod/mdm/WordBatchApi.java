@@ -68,6 +68,35 @@ class WordBatchApi {
         catch(Exception e){throw new Invalid(400,"IF1001","올바른 Excel 통합 문서를 선택하세요.");}
         return rows;
     }
+    // The same word set is used for splitting and for resolving submitted combinations.
+    private List<Word> termDictionary(Principal u,String div){
+        var entries=new ArrayList<>(db.catalog(div));
+        var staged=db.stagedIds(u.getName());
+        for(var w:db.drafts(u.getName())){
+            if(div.equals(w.stdDivCd())&&"WORD".equals(w.targetTypeCd())&&"NEW".equals(w.applyType())
+                &&staged.contains(w.reqId()))entries.add(w);
+        }
+        return entries;
+    }
+    @GetMapping("/terms/dictionary")
+    Object termWords(Principal u,@RequestParam String stdDivCd){
+        flow.require(u,"writer");
+        flow.requireDivision(u,stdDivCd);
+        var result=new ArrayList<Map<String,Object>>();
+        for(var w:termDictionary(u,stdDivCd)){
+            if(!Set.of("WORD","CODE","DOMAIN").contains(w.targetTypeCd()))continue;
+            Map<String,Object> row=new LinkedHashMap<>(Map.of("wordId",w.wordId(),"wordNm",w.wordNm(),
+                "engNm",w.engNm(),"engAbbrNm",w.engAbbrNm(),"wordDesc",w.wordDesc(),"stdDivCd",w.stdDivCd(),
+                "classYn",w.classYn(),"targetTypeCd",w.targetTypeCd(),"statusCd",w.statusCd(),"applyType",w.applyType()));
+            if(!"WORD".equals(w.targetTypeCd())){
+                var d=w.detail();
+                row.put("detail",Map.of("groupNm",d.groupNm,"infoType",d.infoType,"classifiers",d.classifiers,
+                    "restrictClass",d.restrictClass,"parts",d.parts));
+            }
+            result.add(row);
+        }
+        return ok(result);
+    }
     record Search(String stdDivCd,List<String> names){}
     @PostMapping("/{resource:words|domains|codes|terms}/lookup")
     Object lookup(Principal u,@PathVariable String resource,@RequestBody Search input){
@@ -136,7 +165,7 @@ class WordBatchApi {
         String div=batch.stdDivCd;
         db.serialize(div);
         String kind=StandardContract.kind(resource,null);
-        var other=kind.equals("WORD")?null:new CatalogBatch(kind,db.catalog(div));
+        var other=kind.equals("WORD")?null:new CatalogBatch(kind,kind.equals("TERM")?termDictionary(u,div):db.catalog(div));
         var policy=rules.read(div);
         var conventions=other==null?policy.conventions():Map.<String,WordRules.Convention>of();
         var errors=new TreeMap<Integer,String>();
@@ -182,7 +211,17 @@ class WordBatchApi {
             return ok(Map.of("errors",errors));
         }
         for(UUID id:ids)flow.jdbc().update("INSERT INTO mdm_sheet_item(req_id) VALUES(?)",id);
-        var draft=new SheetApi.SheetDraft(null,null,"표준"+(other==null?"단어":other.label)+" 일괄 신청 ("+ids.size()+"건)","",ids,ids.getFirst(),"");
+        if(kind.equals("TERM")){
+            var required=new LinkedHashSet<UUID>();
+            for(var term:seen.values())for(var ref:SheetApi.refs(term)){
+                var word=other.catalog.entries.get(ref);
+                if(word!=null&&"WORD".equals(word.targetTypeCd())&&"TEMP".equals(word.statusCd()))
+                    required.add(UUID.fromString(word.reqId()));
+            }
+            check(ids.size()+required.size()<=500,"참조하는 신규 단어를 포함해 한 신청서에 500건까지 추가할 수 있습니다.");
+            ids.addAll(required);
+        }
+        var draft=new SheetApi.SheetDraft(null,null,"표준"+(other==null?"단어":other.label)+" 일괄 신청 ("+ids.size()+"건)","",ids,ids.getFirst(),"","STANDARD",null);
         return sheets.saveForm(u,draft);
     }
 }

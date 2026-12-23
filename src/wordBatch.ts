@@ -1,5 +1,6 @@
 import { ref, computed } from "vue";
 import { useSession } from "./session";
+import {useBatchTerms, type Missing, type TermResult} from "./batchTerms";
 import { resources, kinds } from "./catalog";
 import { active, type Field } from "./customFields";
 export const layouts = {
@@ -57,7 +58,9 @@ type Fields = {
   wordDesc: string;
 };
 type Candidate = Fields & { wordId: string; baseId: string };
-type Line = Fields & {
+export type Line = Fields & {
+  split?:TermResult;
+  placeholder?:boolean;
   key: number;
   checked: boolean;
   applyType: string;
@@ -166,7 +169,7 @@ export function useBatch() {
     error = ref(""),
     notice = ref(""),
     onlyErrors = ref(false);
-  const selected = computed(() => rows.value.filter((r) => r.checked)),
+  const selected = computed(() => rows.value.filter((r) => r.checked && !r.placeholder)),
     errors = computed(() => rows.value.filter((r) => r.error));
   const errorKeys = ref(new Set<number>());
   const visible = computed(() =>
@@ -179,8 +182,8 @@ export function useBatch() {
     onlyErrors.value = !onlyErrors.value;
   }
   const all = computed({
-    get: () => !!visible.value.length && visible.value.every((r) => r.checked),
-    set: (v: boolean) => visible.value.forEach((r) => (r.checked = v)),
+    get: () => visible.value.some(r=>!r.placeholder) && visible.value.every((r) => r.placeholder||r.checked),
+    set: (v: boolean) => visible.value.forEach((r) => (r.checked = !r.placeholder&&v)),
   });
   function reset(r: Line) {
     r.error = "";
@@ -188,8 +191,26 @@ export function useBatch() {
     notice.value = "";
     error.value = "";
   }
+  const termTools=useBatchTerms(division,reset);
+  function transferWords(items:Missing[]){
+    const bucket=buckets.value.WORD;
+    const existing=new Set(bucket.map(r=>r.wordNm.trim()));
+    const list=items.filter(part=>!existing.has(part.wordNm));
+    if(bucket.length+list.length>500)throw Error("단어 작업 표는 최대 500행입니다. 선택 개수를 줄이세요.");
+    for(const part of list){
+      const english=part.engNm.split(/[;,]/)[0].trim().replace(/\b[a-z]/g,c=>c.toUpperCase());
+      bucket.push(line("WORD",active(session.schemas.WORD),[part.wordNm,english,part.engAbbrNm,part.classifier?"Y":"N",part.wordDesc,"신규"]));
+    }
+    return list.length;
+  }
   function rename(r: Line) {
     reset(r);
+    if(r.placeholder&&r.wordNm.trim()){r.placeholder=false;r.checked=true;}
+    if(r.split){
+      if(r.extra.도메인명===r.split.suggested)r.extra.도메인명="";
+      r.extra.구성단어=r.engAbbrNm=r.engNm="";
+      r.split=undefined;
+    }
     r.source = undefined;
     r.choices = [];
     r.resolved = "";
@@ -340,14 +361,20 @@ export function useBatch() {
     e.preventDefault();
     run(() => append(parseClipboard(raw)));
   }
-  function add() {
-    if (rows.value.length < 500) {
-      onlyErrors.value = false;
-      rows.value.push(line(kind.value, fields.value));
-    }
+  function add(after?:Line) {
+    if(rows.value.length>=500)return;
+    onlyErrors.value=false;
+    const next=line(kind.value,fields.value);
+    if(after){
+      next.placeholder=true;
+      next.checked=false;
+      rows.value.splice(rows.value.indexOf(after)+1,0,next);
+    }else rows.value.push(next);
+    return next;
   }
   function remove() {
     rows.value = rows.value.filter((r) => !r.checked);
+    if(rows.value.every(r=>r.placeholder))rows.value=[];
     onlyErrors.value = false;
     notice.value = error.value = "";
   }
@@ -476,5 +503,7 @@ export function useBatch() {
     excel,
     generate,
     stage,
+    transferWords,
+    ...termTools,
   };
 }

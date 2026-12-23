@@ -39,9 +39,9 @@ onUnmounted(() => window.removeEventListener("keydown", shortcut, true));
     ref="button"
     type="button"
     class="primary"
-    title="신청추가 (Ctrl+S)"
+    title="Ctrl+S를 누르면 신청 대상에 추가됩니다."
     aria-keyshortcuts="Control+S"
   >
-    <Send />신청추가(S)
+    <Send /><span>신청추가(<u>S</u>)</span>
   </button>
 </template>

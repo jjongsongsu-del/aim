@@ -211,7 +211,7 @@ export async function testFields(send, writer, reviewer, admin, url, db) {
     await click("업무 화면으로");
     await p.getByLabel("개발 계정 전환").selectOption("writer");
     await click("표준 신청");
-    await click("신규");
+    await click("신청항목추가");
     const area = p.locator(".customSection");
     await area.getByLabel("소관 부서").fill("개발팀");
     await area.getByLabel("공개범위").selectOption("내부");
@@ -225,7 +225,7 @@ export async function testFields(send, writer, reviewer, admin, url, db) {
     await area.getByLabel("근거").fill("시험");
     await area.getByLabel("관리팀", { exact: true }).check();
     await p.screenshot({ path: ".local/custom-register.png" });
-    await click("표준 일괄 작업");
+    await click("표준 일괄작업");
     const headers = [
       "단어명",
       "영문명",

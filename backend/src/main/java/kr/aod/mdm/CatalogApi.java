@@ -86,6 +86,64 @@ class CatalogApi {
             m.put("validStartDt",v.start());m.put("validEndDt",v.end());return m;
         }).toList()));
     }
+    private List<Map<String,Object>> usages(Catalog catalog, Set<String> targets){
+        var usage=jdbc.queryForList("""
+            SELECT TERM_ID::text AS term, SYSTEM_NM AS system, MODEL_NM AS model, ENTITY_NM AS entity,
+            ATTRIBUTE_NM AS attribute, DB_NM AS db, TABLE_NM AS table_name, COLUMN_NM AS column_name
+            FROM TBTS_TERM_USAGE WHERE TERM_ID=ANY(?::uuid[])
+            """,targets.stream()
+                .collect(java.util.stream.Collectors.joining(",","{","}")));
+        for(String termId:targets){
+            Word entry=catalog.entries.get(termId);
+            if(entry==null||!entry.targetTypeCd().equals("TERM"))continue;
+            for(var link:entry.detail().usages){
+            var fields=new LinkedHashMap<String,Object>(Map.of(
+              "term",termId,"system",trim(link.system()),"subject",trim(link.subject()),"physicalModel",trim(link.physicalModel()),"model",trim(link.model()),"entity",trim(link.entity()),
+              "attribute",trim(link.attribute()),"db",trim(link.db()),"table_name",trim(link.table_name()),"column_name",trim(link.column_name())));
+            fields.put("dataType",trim(link.dataType()));usage.add(fields);
+            }
+        }
+        return usage;
+    }
+
+    // Build the reverse index once per division, even for a whole page of selections.
+    @PostMapping("/deletion-impacts")
+    @org.springframework.transaction.annotation.Transactional(readOnly=true,isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    Object deletionImpacts(java.security.Principal u,@RequestBody List<UUID> ids){
+        contract.workflow.require(u,"writer");
+        check(!ids.isEmpty() && ids.size()<=500 && !ids.contains(null),"삭제 대상을 1~500건 선택하세요.");
+        var requested=ids.stream().map(UUID::toString).collect(java.util.stream.Collectors.toSet());
+        var originals=db.submittedRevisions(String.join(",",requested));
+        fresh(originals.size()==requested.size());
+        var result=new LinkedHashMap<String,Object>();
+        for(var group:originals.stream().collect(java.util.stream.Collectors.groupingBy(Word::stdDivCd)).entrySet()){
+            contract.workflow.requireDivision(u,group.getKey());
+            var catalog=new Catalog(db.catalog(group.getKey()));
+            var inverse=catalog.dependents();
+            var affected=new LinkedHashMap<String,Map<String,Integer>>();
+            var targets=new HashSet<String>();
+            for(var w:group.getValue()){
+                var current=catalog.entries.get(w.wordId());
+                fresh(current!=null && current.reqId().equals(w.reqId()));
+                var impacts=catalog.impact(w.wordId(),inverse);
+                affected.put(w.reqId(),impacts);
+                targets.add(w.wordId());targets.addAll(impacts.keySet());
+            }
+            var byTerm=usages(catalog,targets).stream().collect(java.util.stream.Collectors.groupingBy(r->r.get("term").toString()));
+            for(var w:group.getValue()){
+                var related=new ArrayList<Map<String,Object>>();
+                var usage=new ArrayList<>(byTerm.getOrDefault(w.wordId(),List.of()));
+                affected.get(w.reqId()).forEach((id,depth)->{
+                    var child=catalog.entries.get(id);
+                    related.add(Map.of("wordId",id,"reqId",child.reqId(),"stdDivCd",child.stdDivCd(),
+                        "targetTypeCd",child.targetTypeCd(),"wordNm",child.wordNm(),"engAbbrNm",child.engAbbrNm(),"depth",depth));
+                    usage.addAll(byTerm.getOrDefault(id,List.of()));
+                });
+                result.put(w.reqId(),Map.of("items",related,"usages",usage));
+            }
+        }
+        return ok(result);
+    }
     @GetMapping("/{target}/{id}/impact")
     Object impact(@PathVariable String target,@PathVariable UUID id){
         var current=db.latest(id.toString());
@@ -106,23 +164,8 @@ class CatalogApi {
             var m=contract.row(w);m.put("kind",w.targetTypeCd());m.put("name",w.wordNm());
             m.put("abbr",w.engAbbrNm());m.put("info",w.detail().infoType);m.put("depth",e.getValue());rows.add(m);
         }
-        var usage=jdbc.queryForList("""
-            SELECT TERM_ID::text AS term, SYSTEM_NM AS system, MODEL_NM AS model, ENTITY_NM AS entity,
-            ATTRIBUTE_NM AS attribute, DB_NM AS db, TABLE_NM AS table_name, COLUMN_NM AS column_name
-            FROM TBTS_TERM_USAGE WHERE TERM_ID=ANY(?::uuid[])
-            """,java.util.stream.Stream.concat(depth.keySet().stream(),java.util.stream.Stream.of(id.toString()))
-                .collect(java.util.stream.Collectors.joining(",","{","}")));
         var targets=new HashSet<>(depth.keySet());targets.add(id.toString());
-        for(String termId:targets){
-            Word entry=catalog.entries.get(termId);
-            if(entry==null||!entry.targetTypeCd().equals("TERM"))continue;
-            for(var link:entry.detail().usages){
-            var fields=new LinkedHashMap<String,Object>(Map.of(
-              "term",termId,"system",trim(link.system()),"subject",trim(link.subject()),"physicalModel",trim(link.physicalModel()),"model",trim(link.model()),"entity",trim(link.entity()),
-              "attribute",trim(link.attribute()),"db",trim(link.db()),"table_name",trim(link.table_name()),"column_name",trim(link.column_name())));
-            fields.put("dataType",trim(link.dataType()));usage.add(fields);
-            }
-        }
+        var usage=usages(catalog,targets);
         var models=usage.stream().map(u->Map.of("systemNm",u.get("system"),"modelNm",u.get("model"),"columnNm",u.get("column_name"))).toList();
         return ok(Map.of("items",rows,"usages",usage,"totalImpactCount",rows.size()+usage.size(),
             "impactedDomains",rows.stream().filter(m->Set.of("DOMAIN","CODE").contains(m.get("kind"))).toList(),

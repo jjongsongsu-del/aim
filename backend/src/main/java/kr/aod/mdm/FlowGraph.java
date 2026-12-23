@@ -151,6 +151,12 @@ class FlowGraph {
             case "LT"->Integer.parseInt(fact)<Integer.parseInt(value);default->false;
         };
     }
+    static Set<String> candidates(Node n,Map<String,Set<String>> directory){
+        var eligible=new TreeSet<String>();
+        for(String key:n.actors)eligible.addAll(directory.getOrDefault(key,Set.of()));
+        eligible.retainAll(directory.getOrDefault(n.type.equals("APPROVE")?"RIGHT:STANDARD_APPROVE":"RIGHT:STANDARD_REVIEW",Set.of()));
+        return eligible;
+    }
     Run compile(Plan p,Word w,String div){
         var graph=index(p);
         var first=start(p);
@@ -183,9 +189,7 @@ class FlowGraph {
             }
             if(human(n)){
                 check(Set.of("ANY","ALL","MAJORITY").contains(trim(n.rule))&&n.actors!=null,n.label+" 처리 방식을 선택하세요.");
-                var eligible=new TreeSet<String>();
-                for(String key:n.actors)eligible.addAll(directory.getOrDefault(key,Set.of()));
-                eligible.retainAll(directory.getOrDefault(n.type.equals("APPROVE")?"RIGHT:STANDARD_APPROVE":"RIGHT:STANDARD_REVIEW",Set.of()));
+                var eligible=candidates(n,directory);
                 if(w!=null)eligible.remove(w.applicant());
                 else check(!eligible.isEmpty(),n.label+"의 결재 후보가 없습니다.");
                 owners.put(n.id,List.copyOf(eligible));
@@ -240,12 +244,15 @@ class FlowGraph {
         var rows=sql.queryForList("SELECT published,version FROM mdm_flow WHERE div=? AND kind=? AND published IS NOT NULL",w.stdDivCd(),scope(w.targetTypeCd()));
         if(rows.isEmpty())return false;
         var row=rows.getFirst();
-        Run run=compile(json.readValue((String)row.get("published"),Plan.class),w,w.stdDivCd());
+        submitPlan(w,json.readValue((String)row.get("published"),Plan.class),(int)row.get("version"));
+        return true;
+    }
+    void submitPlan(Word w,Plan plan,int version){
+        Run run=compile(plan,w,w.stdDivCd());
         String raw=json.writeValueAsString(run);
         check(raw.getBytes(StandardCharsets.UTF_8).length<=65535,"워크플로우의 결재 후보 수를 줄여주세요.");
-        sql.update("INSERT INTO mdm_run(req_id,version,snapshot) VALUES(?::uuid,?,?)",w.reqId(),row.get("version"),raw);
+        sql.update("INSERT INTO mdm_run(req_id,version,snapshot) VALUES(?::uuid,?,?)",w.reqId(),version,raw);
         advance(w,run,start(run.plan).next,1,w.applicant(),"신청","");
-        return true;
     }
     void log(Word w,String actor,String event,String note){
         sql.update("INSERT INTO tbst_word_audit(req_id,actor,event_cd,note) VALUES(?::uuid,?,?,?)",w.reqId(),actor,event,note);

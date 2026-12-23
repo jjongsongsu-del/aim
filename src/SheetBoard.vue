@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import ReviewItem from "./ReviewItem.vue";
+import RequestRoute from "./RequestRoute.vue";
 import CustomSection from "./CustomSection.vue";
 import { computed, ref, watch } from "vue";
 import {
-  Layers,
+  Layers, Inbox, CircleX, FilePenLine, Trash2, X, ArrowRight,
   ListChecks,
   RefreshCw,
   ChevronRight,
@@ -68,6 +70,7 @@ function matches(r: Line, key: Metric) {
 }
 type Sheet = {
   divisions?: string;
+  typeName?:string; lineName?:string;
   outcomes?: Record<Metric, number>;
   id?: number;
   legacy?: string;
@@ -98,7 +101,7 @@ import type { RetrySave } from "./sheetSelection";
 type Detail = {
   unavailable?: number;
   retry?: RetrySave;
-  header?: { note: string };
+  header?: { note: string;requestType?:string;lineId?:string;typeName?:string;lineName?:string };
   rows: Line[];
   steps: Step[];
 };
@@ -109,7 +112,7 @@ const props = defineProps<{
   initialStatus?: string;
 }>();
 const emit = defineEmits<{
-  open: [id?: number | string];
+  open: [id?: number | string,itemIds?:string[]];
   edit: [r: Row];
   work: [];
   create: [];
@@ -121,7 +124,7 @@ const api = useSession(),
   focus = ref<Line>();
 const query = ref(""),
   filter = ref(""),
-  status = ref(props.initialStatus || ""),
+  status = ref(props.initialStatus || (props.review?"":"active")),
   page = ref(0),
   err = ref(""),
   loading = ref(false);
@@ -133,33 +136,90 @@ const date = (v?: string) =>
         .toLocaleString("sv-SE", { timeZone: "Asia/Seoul" })
         .slice(0, 16)
     : "–";
-const filtered = computed(() =>
-  sheets.value.filter(
-    (s) =>
-      (!api.standard ||
-        !s.divisions ||
-        s.divisions.split(",").includes(api.standard)) &&
-      [
-        s.title,
-        s.applicant,
-        kind(s),
-        s.draft ? "임시저장" : s.id ? "#" + s.id : "단건",
-      ]
-        .join(" ")
-        .toLowerCase()
-        .includes(query.value.trim().toLowerCase()) &&
-      (!status.value ||
-        (status.value === "draft"
-          ? !!s.draft
-          : !s.draft &&
-            (status.value === "unretried" ? s.outcomes?.unretried : status.value === "waiting"
-              ? (s.outcomes?.progressing ?? s.waiting)
-              : status.value === "done"
-                ? !(s.outcomes?.progressing ?? s.waiting)
-                : s.rejected))),
-  ),
-);
-const size = 8;
+type QueueItem=Pick<Line,"reqId"|"wordNm"|"stdDivCd"|"engAbbrNm"|"targetTypeCd"|"applyType"|"applyDtm">;
+const modal=ref<HTMLDialogElement>(),queue=ref<QueueItem[]>([]),checked=ref<string[]>([]);
+const groupFilter=ref("");
+const keyword=computed(()=>query.value.trim().toLowerCase());
+const queued=computed(()=>queue.value.filter(r=>(!api.standard||api.standard===r.stdDivCd)&&
+  [r.wordNm,r.engAbbrNm,kinds[r.targetTypeCd],types[r.applyType]].join(" ").toLowerCase().includes(keyword.value)));
+const waitingItems=computed(()=>queued.value.filter(r=>!groupFilter.value||r.targetTypeCd===groupFilter.value));
+const allChecked=computed(()=>!!waitingItems.value.length&&waitingItems.value.every(r=>checked.value.includes(r.reqId)));
+function toggleQueue(){
+ const ids=new Set(checked.value);
+ for(const r of waitingItems.value)if(allChecked.value)ids.delete(r.reqId);else ids.add(r.reqId);
+ checked.value=[...ids];
+}
+async function removeQueue(){
+ const items=queue.value.filter(r=>checked.value.includes(r.reqId));
+ if(!items.length||acting.value||!confirm("선택한 신청대기 "+items.length+"건을 삭제할까요? 임시저장 신청서에서도 해당 항목이 제외됩니다."))return;
+ acting.value=true;feedback.value=failure.value="";
+ try{
+   await api.call("sheets/queue/delete",Object.fromEntries(items.map(r=>[r.reqId,r.applyDtm])));
+   checked.value=[];await refresh();feedback.value="신청대기 "+items.length+"건을 삭제했습니다.";
+ }catch(e){failure.value=(e as Error).message}finally{acting.value=false}
+}
+async function editQueue(r:QueueItem){
+ try{
+   const data=await api.call("sheets/drafts");
+   const item=data.rows.find((x:Line)=>x.reqId===r.reqId);
+   if(!item||!data.selected.includes(r.reqId))throw Error("신청대기 목록이 변경되었습니다. 새로고침하세요.");
+   emit("edit",{...item,staged:true});
+ }catch(e){failure.value=(e as Error).message}
+}
+const requestStates=[
+ {code:"queue",icon:Inbox},
+ {code:"draft",icon:FilePenLine},
+ {code:"rejected",icon:CircleX},
+ {code:"waiting",icon:Clock3},
+] as const;
+const sheetStatus=(s:Sheet)=>s.draft?"draft":s.waiting?"waiting":s.rejected?"rejected":s.withdrawn===s.total?"withdrawn":"done";
+const scoped=computed(()=>sheets.value.filter(s=>
+ (props.review||requestStates.some(item=>item.code===sheetStatus(s)))&&
+ (!api.standard||!s.divisions||s.divisions.split(",").includes(api.standard))&&
+ [s.title,s.applicant,s.typeName,s.lineName,kind(s),s.draft?"임시저장":s.id?"#"+s.id:"단건"].join(" ").toLowerCase().includes(keyword.value)
+));
+const labels={draft:"임시저장",waiting:props.review?"결재 진행":"검토중",rejected:"반려",done:"처리완료",withdrawn:"철회",queue:"신청대기"};
+const counters=computed(()=>requestStates.map(({code,icon})=>({
+ code,icon,label:labels[code],
+ value:code==="queue"?queued.value.length:scoped.value.filter(s=>sheetStatus(s)===code).length
+})));
+const filtered=computed(()=>scoped.value.filter(s=>{
+ switch(status.value){
+  case "":
+  case "active":return true;
+  case "unretried":return !!s.outcomes?.unretried;
+  case "included":return !!s.rejected;
+  default:return sheetStatus(s)===status.value;
+ }
+}));
+const size=25;
+const showQueue=computed(()=>!props.review&&status.value==="queue");
+const pageCount=computed(()=>Math.max(1,Math.ceil((showQueue.value?waitingItems.value.length:filtered.value.length)/size)));
+const queuePage=computed(()=>waitingItems.value.slice(page.value*size,(page.value+1)*size));
+const summaryQueue=computed(()=>!props.review&&["active",""].includes(status.value)&&page.value===0&&!!queued.value.length);
+const reasons=ref<Record<string,string>>({});
+const reasonFor=(id:string)=>reasons.value[id]?.trim()||reason.value.trim();
+function applyReason(){
+ if(!reason.value.trim())return;
+ if(picked.value.some(r=>reasons.value[r.reqId]?.trim())&&!confirm("선택한 항목의 개별 반려 사유를 일괄 사유로 바꿀까요?"))return;
+ for(const r of picked.value)reasons.value[r.reqId]=reason.value.trim();
+}
+function closeDetail(){
+ if(acting.value)return;
+ modal.value?.close();
+ selection++;reason.value="";reasons.value={};selected.value=[];filter.value="";
+ current.value=undefined;detail.value=undefined;focus.value=undefined;
+}
+async function openDetail(s:Sheet,count?:Metric){
+ if(s.draft&&!s.resubmission){emit("open",s.draft);return;}
+ if(s.draft){
+   await select(s);
+   if(current.value===s&&picked.value.length&&!err.value){retrying.value=true;return;}
+ }
+ if(!modal.value?.open)modal.value?.showModal();
+ if(!s.draft)await select(s,count ?? (status.value==="unretried" ? "unretried" : undefined));
+}
+
 const visible = computed(() =>
   filtered.value.slice(page.value * size, (page.value + 1) * size),
 );
@@ -297,10 +357,10 @@ async function decide(reject: boolean) {
     return;
   const label = reject ? "반려" : approvalLabel.value;
   const action = reject ? "REJECT" : "APPROVE",
-    comment = reject ? reason.value.trim() : "";
+    comment = reject ? reasonFor(list[0].reqId) : "";
   if (
     reject
-      ? !comment || dependent.value.some(eligible)
+      ? list.some(r=>!reasonFor(r.reqId)) || dependent.value.some(eligible)
       : needed.value.length > 0
   )
     return;
@@ -326,7 +386,7 @@ async function decide(reject: boolean) {
         " 처리할까요?\n\n" +
         summary +
         (list.length > 8 ? "\n외 " + (list.length - 8) + "건" : "") +
-        (reject ? "\n\n반려 사유 · " + comment : ""),
+        (reject ? "\n\n"+list.slice(0,8).map(r=>r.wordNm+" · "+reasonFor(r.reqId)).join("\n") : ""),
     )
   )
     return;
@@ -343,7 +403,8 @@ async function decide(reject: boolean) {
     else
       await api.call("sheets/" + sheet.id + "/process", {
         action,
-        reason: comment,
+        reason: reason.value.trim(),
+        reasons:reject?Object.fromEntries(list.map(r=>[r.reqId,reasonFor(r.reqId)])):undefined,
         ids: list.map((r) => r.reqId),
         steps: Object.fromEntries(list.map((r) => [r.reqId, r.myOrderSeq])),
       });
@@ -359,9 +420,10 @@ async function decide(reject: boolean) {
   }
 }
 let selection = 0;
-async function select(s?: Sheet, count: Metric | undefined = status.value==="unretried" ? "unretried" : undefined) {
+async function select(s?: Sheet, count?: Metric) {
   metric.value = count;
   const id = ++selection;
+  reasons.value={};
   selected.value = [];
   reason.value = "";
   failure.value = "";
@@ -397,7 +459,7 @@ async function select(s?: Sheet, count: Metric | undefined = status.value==="unr
       const items = new Set(saved.items.map((i) => i.origin));
       data.rows = data.rows.filter((r) => items.has(r.reqId) && eligible(r));
       data.unavailable = items.size - data.rows.length;
-      data.header = { note: saved.note };
+      data.header = { note: saved.note,requestType:saved.requestType,lineId:saved.lineId };
     }
     detail.value = data;
     if (data.unavailable)
@@ -468,7 +530,7 @@ async function removeDraft() {
     await refresh();
     feedback.value = s.resubmission
       ? "재신청 초안을 삭제했습니다. 원 신청서와 반려 이력은 유지됩니다."
-      : "임시저장 신청서를 삭제했습니다. 항목 작업은 유지됩니다.";
+      : "임시저장 신청서를 삭제했습니다. 신청대기 항목은 유지됩니다.";
   } catch (e) {
     failure.value = (e as Error).message;
   } finally {
@@ -482,22 +544,25 @@ async function refresh(initial?: number | string) {
   loading.value = true;
   err.value = "";
   try {
-    const data: Sheet[] = await api.call(
-      "sheets?overview=true&review=" + props.review,
-    );
+    const [data,waiting]:[Sheet[],QueueItem[]]=await Promise.all([
+      api.call("sheets?overview=true&review="+props.review),
+      props.review?Promise.resolve([]):api.call("sheets/queue")
+    ]);
+    queue.value=waiting;
+    checked.value=checked.value.filter(id=>waiting.some(r=>r.reqId===id));
     sheets.value = data.sort(
       (a, b) => Date.parse(b.created) - Date.parse(a.created),
     );
     if (initial) {
       query.value = "";
-      status.value = "";
+      status.value = typeof initial==="string"?"draft":props.review?"":"active";
     }
     const index = filtered.value.findIndex((s) => key(s) === previous);
-    page.value = index < 0 ? 0 : Math.floor(index / size);
-    await select(
-      index < 0 ? visible.value[0] : filtered.value[index],
-      !initial && index >= 0 ? metric.value : undefined,
-    );
+    page.value = index < 0 ? Math.min(page.value,pageCount.value-1) : Math.floor(index / size);
+    if(modal.value?.open){
+      if(index>=0)await select(filtered.value[index],initial?undefined:metric.value);
+      else {modal.value.close();await select();}
+    }else if(!retrying.value) await select();
   } catch (e) {
     err.value = (e as Error).message;
   } finally {
@@ -506,14 +571,19 @@ async function refresh(initial?: number | string) {
 }
 function move(n: number) {
   page.value = n;
-  select(visible.value[0]);
+  if(!modal.value?.open)current.value=undefined;
 }
-watch([query, status, () => api.standard], () => move(0), { flush: "sync" });
+watch([query,status,()=>api.standard],()=>{checked.value=[];groupFilter.value="";move(0);feedback.value=failure.value="";},{flush:"sync"});
+watch(groupFilter,()=>move(0));
 watch(
   () => props.revision,
   () => refresh(props.initial),
   { immediate: true },
 );
+async function corrected(){
+  await refresh();
+  feedback.value="직권정정 후 승인했습니다.";
+}
 function byKind(k: string) {
   filter.value = k;
   focus.value = lines.value[0];
@@ -523,6 +593,7 @@ function byKind(k: string) {
   <RetrySheet
     v-if="retrying && current && picked.length"
     :source="picked"
+    :prior="detail?.header"
     :sheet="current.id ?? picked[0]?.outcome?.sheet"
     :title="current.title"
     :draft="detail?.retry?.data ? detail.retry : undefined"
@@ -539,37 +610,34 @@ function byKind(k: string) {
   <div class="board" :inert="acting">
     <div class="heading">
       <h1>{{ review ? "결재 대기 목록" : "신청 현황" }}</h1>
-      <button @click="emit('work')">
-        <Layers />{{ review ? "항목별 조회" : "항목 작업" }}
-      </button>
-      <button v-if="!review" @click="emit('create')"><Plus />신규</button>
-      <button v-if="!review" class="primary" @click="emit('open')">
-        <FileText />신청서 작성
-      </button>
-      <button
-        v-else
-        class="primary"
-        :disabled="!current"
-        @click="
-          current?.legacy
-            ? focus && emit('edit', focus)
-            : emit('open', current?.id)
-        "
-      >
-        <ListChecks />{{ current?.legacy ? "단건 결재" : "신청서 결재" }}
+      <div class="headingActions">
+        <button v-if="review" @click="emit('work')"><Layers/>항목별 조회</button>
+        <template v-else>
+          <button @click="emit('create')"><Plus/>신청항목추가</button>
+          <button class="primary" @click="emit('open',undefined,showQueue && checked.length ? [...checked] : undefined)"><FileText/>신청서 작성</button>
+        </template>
+      </div>
+    </div>
+    <div v-if="!review" class="statusCards requestCards" aria-label="신청 현황 요약">
+      <button v-for="c in counters" :key="c.code" :class="c.code" :aria-pressed="status===c.code" @click="status=status===c.code?'active':c.code">
+        <span class="glyph"><component :is="c.icon"/></span>
+        <span>{{c.label}}<small>{{c.code==='queue'?'항목':'신청서'}}</small></span>
+        <strong>{{c.value.toLocaleString()}}<small>건</small></strong>
       </button>
     </div>
-    <div class="stack" :class="{ reviewing: review }">
-      <article>
+    <div class="statusCards" v-else aria-label="결재 대기 요약">
+      <div class="queue"><span class="glyph"><Inbox/></span>대기 신청서<strong>{{scoped.length}}<small>건</small></strong></div>
+      <div v-for="code in (['total','waiting','approved','rejected'] as const)" :class="code==='approved'?'done':code">
+        <span>{{({total:"전체",waiting:"결재 진행",approved:"승인",rejected:"반려"})[code]}}<small>대기 신청서 내 항목</small></span>
+        <strong>{{scoped.reduce((sum,s)=>sum+s[code],0)}}<small>건</small></strong>
+      </div>
+    </div>
+    <div v-if="!modal?.open&&(err||failure||feedback)" role="status" class="notice" :class="{red:failure||err}">{{err||failure||feedback}}</div>
+    <div class="stack" :class="{reviewing:review}">
+      <article class="listing">
         <div class="tools">
-          <h2><FileText />신청서 목록</h2>
-          <b>{{ filtered.length }}건</b
-          ><SheetTrail
-            v-if="current?.id && !current.draft"
-            :key="current.id"
-            :sheet="current.id"
-            :lines="trailLines"
-          />
+          <h2><FileText/>{{showQueue?"신청대기 목록":"신청서 목록"}}</h2>
+          <b>{{showQueue?waitingItems.length:filtered.length}}건</b>
           <select
             :value="api.standard"
             aria-label="신청서 표준구분"
@@ -584,18 +652,24 @@ function byKind(k: string) {
             </option>
           </select>
           <select v-model="status" aria-label="신청서 상태">
-            <option value="">전체 상태</option>
-            <option v-if="!review" value="draft">임시저장</option>
-            <option v-if="!review" value="unretried">반려 후 미재신청</option>
-            <option value="waiting">결재 진행</option>
-            <option value="done">처리 완료</option>
-            <option value="rejected">반려 포함</option>
+            <template v-if="!review">
+              <option value="active">전체 상태</option>
+              <option v-for="c in counters" :key="c.code" :value="c.code">{{c.label}}</option>
+              <option v-if="status==='unretried'" value="unretried">반려 후 미재신청</option>
+            </template>
+            <template v-else>
+              <option value="">전체 상태</option>
+              <option value="waiting">결재 진행</option>
+              <option value="done">처리 완료</option>
+              <option value="rejected">반려</option>
+              <option value="included">반려 포함</option>
+            </template>
           </select>
           <label
             ><Search /><input
               v-model="query"
               type="search"
-              placeholder="신청서 번호, 제목, 신청자"
+              :placeholder="showQueue?'항목명, 영문약어명, 대상':'신청서 번호, 제목, 신청자'"
               aria-label="신청서 검색"
           /></label>
           <button @click="refresh()" :disabled="loading" title="새로고침">
@@ -610,24 +684,44 @@ function byKind(k: string) {
           </button>
           <span
             >{{ page + 1 }} /
-            {{ Math.max(1, Math.ceil(filtered.length / size)) }}</span
+            {{ pageCount }}</span
           >
           <button
-            :disabled="(page + 1) * size >= filtered.length"
+            :disabled="page + 1 >= pageCount"
             @click="move(page + 1)"
             aria-label="다음 신청서 페이지"
           >
             <ChevronRight />
           </button>
         </div>
+        <template v-if="showQueue">
+        <div class="queueTools">
+         <select v-model="groupFilter" aria-label="신청대기 대상"><option value="">전체 대상</option><option v-for="(name,k) in kinds" :value="k">{{name}}</option></select>
+         <b class="blue">선택 {{checked.length}}건</b>
+         <button class="push reject" :disabled="!checked.length||loading" @click="removeQueue"><Trash2/>신청대기 삭제</button>
+         <button class="primary" :disabled="!checked.length||loading" @click="emit('open',undefined,[...checked])">선택 항목으로 신청서 작성<ArrowRight/></button>
+        </div>
         <div class="scroll">
+        <table aria-label="신청대기 목록">
+         <thead><tr><th style="width:45px"><input type="checkbox" aria-label="신청대기 전체 선택" :checked="allChecked" :indeterminate="!allChecked&&waitingItems.some(r=>checked.includes(r.reqId))" :disabled="!waitingItems.length" @change="toggleQueue"/></th><th>표준구분</th><th>대상</th><th>유형</th><th style="width:22%">항목명</th><th>영문약어명</th><th style="width:17%">신청추가 일시</th><th>상태</th></tr></thead>
+         <tbody><tr v-for="r in queuePage" :key="r.reqId" :aria-selected="checked.includes(r.reqId)" @click="checked=checked.includes(r.reqId)?checked.filter(id=>id!==r.reqId):[...checked,r.reqId]">
+           <td><input type="checkbox" :aria-label="r.wordNm+' 선택'" v-model="checked" :value="r.reqId" @click.stop/></td>
+           <td>{{api.divisions[r.stdDivCd]}}</td><td>{{kinds[r.targetTypeCd]}}</td><td>{{types[r.applyType]}}</td>
+           <td><button class="subjectLink" :title="r.wordNm+' 수정'" @click.stop="editQueue(r)">{{r.wordNm}}</button></td>
+           <td>{{r.engAbbrNm}}</td><td>{{date(r.applyDtm)}}</td><td><span class="badge queue">신청대기</span></td>
+         </tr></tbody>
+        </table>
+        <p v-if="!waitingItems.length">{{loading?"조회 중…":"신청대기 항목이 없습니다. 신청항목추가에서 작업 후 신청추가(S)를 누르세요."}}</p>
+        </div></template>
+        <div class="scroll" v-else>
           <table aria-label="신청서 목록" :class="{ writerList: !review }">
             <thead>
               <tr>
-                <th style="width: 9%">신청서 번호</th>
-                <th :style="{ width: review ? '24%' : '21%' }">신청서 제목</th>
+                <th style="width: 8%">신청서 번호</th>
+                <th style="width: 9%">현재 상태</th>
+                <th :style="{ width: review ? '22%' : '18%' }">신청서 제목</th>
                 <th>신청자</th>
-                <th style="width: 15%">
+                <th style="width: 13%">
                   {{ review ? "신청일시" : "신청·저장일시" }}
                 </th>
                 <th>전체 건수</th>
@@ -638,10 +732,10 @@ function byKind(k: string) {
                     :style="{
                       width:
                         m.key === 'unretried'
-                          ? '12%'
+                          ? '11%'
                           : m.key === 'final_withdrawn'
-                            ? '6%'
-                            : '8%',
+                            ? '5%'
+                            : '7%',
                     }"
                     :title="m.hint"
                   >
@@ -657,33 +751,40 @@ function byKind(k: string) {
               </tr>
             </thead>
             <tbody>
+              <tr v-if="summaryQueue" class="queueSummary" @click="status='queue'">
+                <td>–</td><td><span class="badge queue">신청대기</span></td>
+                <td colspan="9"><button class="subjectLink" @click.stop="status='queue'">신청대기 항목 {{queued.length}}건 보기 <ArrowRight/></button></td>
+              </tr>
               <tr
                 v-for="s in visible"
                 :key="key(s)"
                 :aria-selected="current === s"
                 tabindex="0"
-                @keydown.enter.self="select(s)"
-                @click="select(s)"
+                @keydown.enter.self="openDetail(s)"
+                @click="openDetail(s)"
               >
-                <td v-if="s.draft" class="blue"><strong>임시저장</strong></td>
-                <td v-else>{{ s.legacy ? "단건" : "#" + s.id }}</td>
+                <td class="number">{{s.draft?"–":s.id??"단건"}}</td>
+                <td><span class="badge" :class="sheetStatus(s)">{{labels[sheetStatus(s)]}}</span></td>
                 <td :title="s.title">
-                  <span class="kindBadge" :class="{ retry: s.resubmission }">{{
-                    kind(s)
-                  }}</span><strong>{{ s.title || "제목 없음" }}</strong>
+                  <button class="subjectLink" @click.stop="openDetail(s)">{{s.title||"제목 없음"}}</button>
+                  <span class="sub">{{kind(s)}}{{s.typeName?" · "+s.typeName:""}}</span>
                 </td>
-                <td>{{ s.applicant }}</td>
+                <td :title="s.applicant">{{ s.applicant }}</td>
                 <td>{{ date(s.created) }}</td>
                 <td>
                   <button
                     v-if="s.outcomes"
                     class="metric"
                     :aria-label="'전체 ' + s.total + '건'"
-                    @click.stop="select(s)"
+                    @click.stop="openDetail(s)"
                   >
                     {{ s.total }}</button><strong v-else>{{ s.total }}</strong>
                 </td>
-                <td v-if="s.draft" :colspan="review ? 4 : 5">결재 전</td>
+                <td v-if="s.draft" :colspan="review ? 4 : 5">
+                  <div class="draftActions">
+                    <button @click.stop="openDetail(s)">이어서 작성</button>
+                    <button @click.stop="current=s;removeDraft()">초안 삭제</button>
+                  </div></td>
                 <template v-else-if="s.outcomes"
                   ><td v-for="m in metrics" :key="m.key">
                     <button
@@ -692,7 +793,7 @@ function byKind(k: string) {
                       :aria-label="m.title + ' ' + s.outcomes[m.key] + '건'"
                       :title="m.hint"
                       :aria-pressed="current === s && metric === m.key"
-                      @click.stop="select(s, m.key)"
+                      @click.stop="openDetail(s, m.key)"
                     >
                       {{ s.outcomes[m.key] }}
                     </button>
@@ -707,7 +808,7 @@ function byKind(k: string) {
               </tr>
             </tbody>
           </table>
-          <p v-if="!visible.length">
+          <p v-if="!visible.length&&!summaryQueue">
             {{
               loading
                 ? "조회 중…"
@@ -715,12 +816,21 @@ function byKind(k: string) {
                   ? "검색 결과가 없습니다."
                   : review
                     ? "현재 결재할 신청서가 없습니다."
-                    : "제출한 신청서가 없습니다. 항목 작업 후 신청서를 작성하세요."
+                    : "제출한 신청서가 없습니다. 신청항목추가 버튼으로 항목을 추가해 주세요."
             }}
           </p>
         </div>
       </article>
-      <article class="lower">
+      <dialog ref="modal" class="sheetDetail" aria-label="신청서 상세" @cancel.prevent="closeDetail">
+       <article class="lower" :inert="acting">
+        <div class="detailHeading">
+         <b>{{current?.draft?"임시저장":current?.id?"신청서 #"+current.id:"단건 신청"}}</b>
+         <h2 :title="current?.title">{{current?.title||"제목 없음"}}</h2>
+         <span v-if="current">{{current.applicant}} · {{date(current.created)}}</span>
+         <SheetTrail v-if="current?.id&&!current.draft" :key="current.id" :sheet="current.id" :lines="trailLines"/>
+         <button class="push" aria-label="신청서 상세 닫기" @click="closeDetail"><X/></button>
+        </div>
+        <RequestRoute v-if="focus&&!current?.draft" submitted :items="[focus]" :line-name="detail?.header?.lineName"/>
         <div class="tools">
           <h2><ListChecks />대상별 상세 내역</h2>
           <template v-if="metric"
@@ -760,33 +870,30 @@ function byKind(k: string) {
               초안 삭제
             </button>
           </template>
-          <strong v-if="review && current" class="reviewTitle"
-            >{{ current.id ? "#" + current.id + " · " : ""
-            }}{{ current.title }}</strong
-          >
           <div v-if="review && detail" class="decisions">
             <span class="blue">선택 {{ picked.length }}건</span>
             <button
               v-if="picked.length"
               @click="
                 selected = [];
-                reason = '';
+                reason = ''; reasons={};
               "
               title="선택 해제"
             >
               해제
             </button>
             <input
-              aria-label="반려 사유"
+              aria-label="일괄 반려 사유"
               v-model="reason"
-              placeholder="반려 사유 (반려 시 필수)"
+              placeholder="일괄 반려 사유"
               maxlength="500"
             />
+            <button :disabled="!picked.length||!reason.trim()" @click="applyReason">일괄 적용</button>
             <button
               class="reject"
               :disabled="
                 !picked.length ||
-                !reason.trim() ||
+                picked.some(r=>!reasonFor(r.reqId)) ||
                 dependent.some(eligible) ||
                 loading
               "
@@ -802,9 +909,7 @@ function byKind(k: string) {
               선택 {{ approvalLabel }}
             </button>
           </div>
-          <strong class="subject" v-if="current && !review">{{
-            current.title
-          }}</strong>
+
           <button v-if="combinedDraft" @click="select(current, 'unretried')">
             미재신청 초안 불러오기
           </button>
@@ -834,7 +939,7 @@ function byKind(k: string) {
           </button>
         </div>
         <div
-          v-if="failure || feedback"
+          v-if="modal?.open && (failure || feedback)"
           role="status"
           class="notice"
           :class="failure ? 'red' : 'green'"
@@ -844,11 +949,11 @@ function byKind(k: string) {
         <div class="problem" v-if="err" role="alert">{{ err }}</div>
         <template v-else-if="detail">
           <div
-            v-if="detail.header?.note"
+            v-if="detail.header?.typeName||detail.header?.note"
             class="note"
             :title="detail.header.note"
           >
-            {{ detail.header.note }}
+            <b v-if="detail.header.typeName">{{detail.header.typeName}} · {{detail.header.lineName}}　</b>{{ detail.header.note }}
           </div>
           <div
             v-if="
@@ -927,15 +1032,16 @@ function byKind(k: string) {
                           @change="toggle"
                         />
                       </th>
-                      <th :style="{ width: metric ? '72px' : '11%' }">대상</th>
-                      <th :style="{ width: metric ? '60px' : '10%' }">유형</th>
+                      <th :style="{ width: metric ? '72px' : '68px' }">대상</th>
+                      <th style="width:60px">유형</th>
                       <th>항목명</th>
                       <th v-if="metric" style="width: 100px">최신 신청서</th>
-                      <th :style="{ width: metric ? '110px' : '15%' }">
+                      <th :style="{ width: metric ? '110px' : '104px' }">
                         표준구분
                       </th>
-                      <th :style="{ width: metric ? '94px' : '13%' }">상태</th>
-                      <th style="width: 28%">
+                      <th :style="{ width: metric ? '94px' : '96px' }">상태</th>
+                      <th v-if="review" style="width: 22%">개별 반려 사유</th>
+                      <th v-if="!review" style="width:28%">
                         {{
                           metric === "unretried"
                             ? "반려 사유"
@@ -995,6 +1101,12 @@ function byKind(k: string) {
                                 : state[r.statusCd]
                         }}
                       </td>
+                      <td v-if="review">
+                        <input v-if="eligible(r)" v-model="reasons[r.reqId]" :aria-label="r.wordNm+' 반려 사유'" class="rowReason" maxlength="500"
+                          :placeholder="selected.includes(r.reqId)&&reason?reason:'개별 사유 입력'" @focus="focus=r" @click.stop @keydown.stop
+                          @input="!selected.includes(r.reqId)&&include([r])"/>
+                        <span v-else :title="r.rejectReason">{{r.rejectReason||"–"}}</span>
+                      </td>
                       <td v-if="current?.draft">작성 중</td>
                       <td
                         v-else-if="metric === 'unretried'"
@@ -1003,7 +1115,7 @@ function byKind(k: string) {
                       >
                         {{ r.rejectReason || "기록 없음" }}
                       </td>
-                      <td v-else :title="stage(r)">{{ stage(r) }}</td>
+                      <td v-else-if="!review" :title="stage(r)">{{ stage(r) }}</td>
                     </tr>
                   </tbody>
                 </table>
@@ -1033,12 +1145,13 @@ function byKind(k: string) {
             </div>
             <div v-else-if="focus" class="route" :key="focus.reqId">
               <div class="tools">
-                <h2><Clock3 />결재 진행 현황</h2>
+                <h2 v-if="review"><FileText/>선택 항목 상세</h2>
+                <h2 v-else><Clock3 />결재 진행 현황</h2>
                 <ChangeComparison
                   v-if="focus.applyType === 'UPDATE'"
                   :line="focus"
                 />
-                <button class="push" @click="emit('edit', focus)">
+                <button v-if="!review" class="push" @click="emit('edit', focus)">
                   항목 상세
                 </button>
               </div>
@@ -1073,11 +1186,13 @@ function byKind(k: string) {
                   </div>
                   반려 사유 · {{ focus.retryComparison.reason || "기록 없음" }}
                 </div>
+                <ReviewItem :line="focus" :review="review" @approved="corrected"/>
                 <CustomSection v-if="focus.detail?.custom" :schema="api.schemas[focus.targetTypeCd]" :values="focus.detail.custom" :editable="false"/>
                 <div v-if="focus.applyType === 'UPDATE'" class="changeInfo">
                   변경 항목 {{ focus.changes?.length ?? 0 }}개 · 변경 비교에서
                   전후 값을 확인하세요.
                 </div>
+                <template v-if="!review">
                 <div class="step">
                   <CheckCircle2 class="green" />
                   <div>
@@ -1109,6 +1224,7 @@ function byKind(k: string) {
                     >{{ action(t) }}</b
                   >
                 </div>
+                </template>
                 <div v-if="!pending(focus)" class="outcome">
                   {{ state[focus.statusCd] }} · {{ focus.processor }} ·
                   {{ date(focus.processedDtm) }}
@@ -1116,7 +1232,7 @@ function byKind(k: string) {
                     반려 사유 · {{ focus.rejectReason }}
                   </div>
                 </div>
-                <p v-else-if="!route(focus).length">결재 대기</p>
+                <p v-else-if="!review&&!route(focus).length">결재 대기</p>
               </div>
             </div>
           </div>
@@ -1124,7 +1240,8 @@ function byKind(k: string) {
         <p v-else>
           {{ current ? "상세 내역 조회 중…" : "목록에서 신청서를 선택하세요." }}
         </p>
-      </article>
+       </article>
+      </dialog>
     </div>
   </div>
 </template>
@@ -1137,9 +1254,6 @@ function byKind(k: string) {
   white-space: normal;
 }
 
-.writerList {
-  min-width: 1120px;
-}
 .writerList :is(th, td) {
   padding: 0 6px;
 }
@@ -1203,11 +1317,21 @@ function byKind(k: string) {
   color: #7942a0;
   background: #f2e8ff;
 }
+.board {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+.board > .heading {
+  flex-shrink: 0;
+}
 .stack {
-  height: calc(100vh - 154px);
-  min-height: 610px;
+  flex: 1;
+  min-height: 0;
   display: grid;
-  grid-template-rows: minmax(220px, 42%) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns:minmax(0,1fr);
   gap: 14px;
   font-size: 13px;
 }
@@ -1464,14 +1588,12 @@ input:disabled {
 .split {
   grid-template-columns: minmax(0, 1fr) minmax(340px, 29%);
 }
-.reviewing {
-  grid-template-rows: minmax(182px, 36%) minmax(0, 1fr);
-}
+
 .lower {
   overflow: auto;
 }
 .split {
-  min-height: 182px;
+  min-height: 138px;
 }
 .reviewTitle {
   max-width: 24%;
@@ -1499,4 +1621,58 @@ input:disabled {
 .lower .decisions {
   white-space: nowrap;
 }
+.headingActions,.queueTools,.detailHeading,.draftActions{display:flex;align-items:center;gap:8px}
+.headingActions{margin-left:auto}
+.headingActions button:not(.primary) svg{color:#3861ad}
+.statusCards{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin-bottom:14px;flex-shrink:0}
+.requestCards{grid-template-columns:repeat(4,minmax(0,1fr))}
+.statusCards>button,.statusCards>div{background:white;display:flex;justify-content:flex-start;align-items:center;gap:12px;padding:12px 16px;border:1px solid #dce3ef;border-radius:9px;height:80px;color:#324564;font-size:14px;font-weight:600;text-align:left}
+.queue{--tone:#097780;--tint:#e5f8f8}
+.waiting{--tone:#245bc4;--tint:#e9f1ff}
+.rejected{--tone:#c1374a;--tint:#ffedf1}
+.done{--tone:#087a56;--tint:#e4f7ee}
+.draft,.withdrawn{--tone:#67579a;--tint:#f2efff}
+.statusCards button[aria-pressed=true]{border-color:var(--tone);box-shadow:inset 0 0 0 1px var(--tone);background:var(--tint)}
+.glyph{display:grid;place-items:center;background:var(--tint);color:var(--tone);border-radius:11px;height:40px;width:40px}
+.glyph svg{width:22px;height:22px}
+.statusCards small,.sub{display:block;color:#62748b;font-weight:400;font-size:12px;margin-top:3px}
+.statusCards strong{margin-left:auto;font-size:25px;color:var(--tone,#234679);font-variant-numeric:tabular-nums}
+.statusCards strong small{display:inline;margin-left:4px}
+.badge{display:inline-block;font-size:12px;font-weight:600;border-radius:5px;padding:4px 8px;color:var(--tone);background:var(--tint)}
+.listing .tools{flex-wrap:wrap;padding-block:10px}
+.listing .tools input{width:200px}
+.queueTools{padding:0 0 12px}
+.queueSummary{background:#f6fcfc}
+.listing td{height:55px}
+.number{font-weight:600}
+.subjectLink{display:block;text-overflow:ellipsis;overflow:hidden;max-width:100%;height:auto;padding:0;background:transparent;color:#204f9d;border:none;font-size:14px;text-align:left}
+.subjectLink:hover{text-decoration:underline}
+.subjectLink svg{vertical-align:middle}
+.draftActions{justify-content:center}
+.sheetDetail{width:97vw;max-width:97vw;height:95dvh;max-height:95dvh;padding:0;overflow:hidden}
+.sheetDetail .lower{height:100%;border:0;padding:0 20px 16px}
+.detailHeading{min-height:56px;flex-shrink:0;border-bottom:1px solid #e2e9f3;margin-bottom:12px;gap:14px}
+.detailHeading>b{color:#275dc5}
+.detailHeading>span{color:#63768f}
+.detailHeading h2{display:block;max-width:50%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:17px}
+.lower>.tools{flex-wrap:wrap;padding:8px 0}
+.lower .tools input{padding-left:9px;width:200px}
+.rowReason{width:100%;height:29px;padding:0 6px;font-size:12px}
+.items td:has(.rowReason){padding:4px}
+.reviewing .sheetDetail .split{grid-template-columns:repeat(2,minmax(0,1fr))}
+.reviewing .items table{min-width:570px}
+.reviewing .items :is(td,th){padding-inline:6px}
+.reviewing .items th:nth-child(5),.reviewing .items th:nth-child(6){width:84px!important}
+.items td:has(>strong){white-space:normal;overflow-wrap:anywhere}
+.listing .metric{display:inline-flex}
+.listing table[aria-label="신청서 목록"]{min-width:1120px}
+.items td:has(.rowReason),.items td:has(.rowReason)+td{height:40px}
+@media(max-width:1280px){
+.statusCards{gap:7px}
+.statusCards>button,.statusCards>div{gap:7px;padding:10px}
+.statusCards strong{font-size:21px}
+.sheetDetail .split{grid-template-columns:minmax(0,1fr) 290px}
+.listing .tools input{width:172px}
+}
+@media(max-height:720px){.statusCards>button,.statusCards>div{height:64px;padding-block:7px}.statusCards{margin-bottom:9px}.detailHeading{min-height:43px;margin-bottom:7px}.lower>.tools{min-height:42px}}
 </style>

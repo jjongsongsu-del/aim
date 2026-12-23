@@ -15,7 +15,13 @@ class SchemaReader {
     SchemaReader(MetadataApi meta){this.meta=meta;}
     record Probe(String version,Set<String> schemas){}
     record Item(String schema,String kind,String parent,String name,Object attrs){}
+    interface DefinitionReader {
+        void scan(Connection connection,String schema) throws SQLException;
+    }
     Probe read(Source source,Set<String> selected,Consumer<Item> sink){
+        return read(source,selected,sink,null);
+    }
+    Probe read(Source source,Set<String> selected,Consumer<Item> sink,DefinitionReader definitions){
         String url=meta.url(source);
         try{
             if(source.vendor().equals("MongoDB"))return mongo(source,url,selected,sink);
@@ -42,6 +48,7 @@ class SchemaReader {
                     }
                 }
                 check(schemas.containsAll(selected),"선택한 스키마의 조회 권한 또는 존재 여부를 확인하세요. 기존 수집본은 유지됩니다.");
+                if(definitions!=null)for(String schema:selected)definitions.scan(c,schema);
                 if(sink!=null)for(String schema:selected){
                     if(pg)postgres(c,schema,sink);
                     else jdbc(c,schema,byCatalog,source.vendor(),sink);

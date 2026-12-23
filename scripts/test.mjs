@@ -55,7 +55,7 @@ try {
   await p.goto(process.env.MDM_URL || "http://127.0.0.1:15173");
   await button("표준 신청").click();
   await p.locator("main > .board").waitFor();
-  await button("신규").click();
+  await button("신청항목추가").click();
   await p.locator('main[aria-busy="false"]').waitFor();
   await p.locator("#wordNm").fill(name);
   await p.locator(".meta select").first().selectOption("INFO");
@@ -74,7 +74,7 @@ try {
   assert.equal(await button("중복확인").count(),0);
   await p.locator('[data-check="available"]').waitFor();
   await button("신청추가(S)").click();
-  await p.getByText("신청서 작성에 추가했습니다.").waitFor();
+  await p.getByText("신청대기에 추가했습니다.").waitFor();
   await button("신청서 작성").click();
   assert.equal(await p.getByLabel("신청서 작성 표준구분").inputValue(),"INFO");
   await p.getByLabel("신청서 작성 표준구분").selectOption("");

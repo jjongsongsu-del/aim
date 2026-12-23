@@ -115,9 +115,12 @@ class WordApi {
         return ok(contract.row((Word)result.get("data")));
     }
     @Transactional
-    Object save(Principal u,Form f){return saveItem(u,f,null,false);}
+    Object save(Principal u,Form f){return saveItem(u,f,null,false,null);}
     Word saveLine(Principal u,Form f,Catalog overlay){
-        Word line=(Word)((Map<?,?>)saveItem(u,f,overlay,true)).get("data");
+        return saveLine(u,f,overlay,null);
+    }
+    Word saveLine(Principal u,Form f,Catalog overlay,FlowGraph.Plan plan){
+        Word line=(Word)((Map<?,?>)saveItem(u,f,overlay,true,plan)).get("data");
         if("TEMP".equals(line.statusCd())){
             db.serialize(line.stdDivCd());
             rules.validate(line);
@@ -142,7 +145,7 @@ class WordApi {
             if(div.equals(r.stdDivCd())&&"NEW".equals(r.applyType()))catalog.entries.put(r.wordId(),r);
         return catalog;
     }
-    private Object saveItem(Principal u,Form f,Catalog overlay,boolean stage){
+    private Object saveItem(Principal u,Form f,Catalog overlay,boolean stage,FlowGraph.Plan plan){
         flow.require(u,"writer");
         String state=trim(f.statusCd),type=trim(f.applyType),div=trim(f.stdDivCd),flag=trim(f.classYn);
         check(Set.of("NEW","UPDATE","DELETE").contains(type)&&Set.of("TEMP","APPLIED").contains(state)
@@ -234,7 +237,10 @@ class WordApi {
         }
         fresh(db.save(item)==1);
         db.audit(id,u.getName(),state);
-        if(submit)flow.submit(item);
+        if(submit){
+            if(plan==null)flow.submit(item);
+            else flow.submitPlan(item,plan);
+        }
         return ok(db.lock(id));
     }
 

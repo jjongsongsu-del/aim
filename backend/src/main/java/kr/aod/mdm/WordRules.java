@@ -91,6 +91,10 @@ class WordRules {
     }
 
     private static final Pattern VERB=Pattern.compile(".*(하다|되다|시키다|받다|주다|내다|놓다|가다|오다|보다|먹다|읽다|쓰다|만들다|있다|없다|한다|된다|했다|됐다|합니다|됩니다|했습니다|하세요|하였다|되었다|하는|되는|하기|시키기|하다가|하고있다|[었았겠는]다)$");
+    static boolean isVerb(String name,Set<String> verbs,Set<String> nouns){
+        String key=normalize(name);
+        return verbs.contains(key)||!nouns.contains(key)&&VERB.matcher(name).matches();
+    }
     void validate(Word w){
         if(w.applyType().equals("DELETE")||!Set.of("WORD","SYNONYM").contains(w.targetTypeCd()))return;
         Policy p=read(w.stdDivCd());
@@ -98,7 +102,7 @@ class WordRules {
         check(name.codePoints().allMatch(p::accepts),"단어명에 이 사전에서 허용하지 않는 문자가 있습니다. 허용 기호 "+(p.special.isEmpty()?"없음":p.special));
         int size=p.unit.equals("BYTE")?name.getBytes(StandardCharsets.UTF_8).length:name.codePointCount(0,name.length());
         check(size>=p.nameMin && size<=p.nameMax,"단어명은 "+p.nameMin+"~"+p.nameMax+(p.unit.equals("BYTE")?" Byte (UTF-8)":"자")+"로 입력하세요. 현재 "+size);
-        check(!words(p.verbs).contains(normalize(name)) && (words(p.nouns).contains(normalize(name))||!VERB.matcher(name).matches()),"동사형 단어는 신청할 수 없습니다. 명사형을 입력하세요.");
+        check(!isVerb(name,words(p.verbs),words(p.nouns)),"동사형 단어는 신청할 수 없습니다. 명사형을 입력하세요.");
         check(p.synonyms || !(w.targetTypeCd().equals("SYNONYM")||w.detail().synonym),"이 사전은 이음동의어를 허용하지 않습니다.");
         if(!w.targetTypeCd().equals("WORD"))return;
         check(w.engNm().matches("(?:[A-Z0-9][A-Za-z0-9]*|a|an|the|and|or|that)(?: (?:[A-Z0-9][A-Za-z0-9]*|a|an|the|and|or|that))*"),"영문명은 각 단어를 대문자 또는 숫자로 시작하세요.");

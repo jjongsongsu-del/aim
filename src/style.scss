@@ -101,11 +101,30 @@ header {
   button { color:#54667f; border:none; height:31px; font-size:14px; }
   button.on { background:#eaf1ff; color:#2657c3; }
 }
-.workNav ~ main section { height:calc(100vh - 198px); }
-.workNav ~ main > .board { height:calc(100vh - 134px); }
-@media(max-height:910px){
-  .workNav ~ main section { height:calc(100vh - 168px); }
-  .workNav ~ main > .board { height:calc(100vh - 115px); }
+// Keep the navigation and title in flow. Only the work area takes the remaining height.
+html:has(#app > .workNav, #app > .adminPage, #app > main > .dbDesk) {
+  &, body, #app { height: 100%; }
+  #app, #app > main {
+    display: flex;
+    flex-direction: column;
+  }
+  #app > header, .workNav, main > .heading { flex-shrink: 0; }
+  #app > main, main > section {
+    flex: 1;
+    min-height: 0;
+  }
+  main > section {
+    grid-template-rows: minmax(0, 1fr);
+    height: auto;
+  }
+  .list > .grid { min-height: 0; }
+  .list > .pager { flex-shrink: 0; }
+  @media (max-height: 640px) {
+    .list > .copyHelp { display: none; }
+    .list > .pager { height: 38px; }
+    .list > .filters, .initials { margin-bottom: 8px; }
+    .list > .bar, .detail > .bar { min-height: 46px; height: 46px; }
+  }
 }
 nav {
   height: 100%;
@@ -215,18 +234,21 @@ h2 svg,
 .end {
   margin-left: auto;
 }
-.initials, .initials span {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
 .initials {
   margin: -4px 0 14px;
-  gap: 5px 10px;
+  .initialRow {
+    display: flex;
+    gap: 4px;
+    @media (max-width: 1240px) { gap: 2px; }
+    > button:not(.allInitials, .toggleInitials) {
+      width: 22px;
+      min-width: 0;
+      padding: 0;
+    }
+    & + .initialRow { margin-top: 5px; }
+  }
   button {
     height: 22px;
-    min-width: 21px;
-    padding: 0 4px;
     background: #f5f7fc;
     border: 1px solid #e1e7f1;
     border-radius: 6px;
@@ -235,7 +257,17 @@ h2 svg,
     &:hover { border-color: $blue; color: $blue; }
     &[aria-pressed="true"] { background: $blue; border-color: $blue; color: white; }
   }
-  > button { padding: 0 8px; }
+  .allInitials { padding: 0 8px; margin-right: 4px; }
+  .toggleInitials {
+    gap: 3px;
+    margin-left: 4px;
+    padding: 0 6px;
+    background: white;
+    color: $blue;
+    svg { width: 14px; height: 14px; }
+    &[aria-expanded="true"] svg { transform: rotate(180deg); }
+    b { background: $blue; color: white; border-radius: 4px; padding: 0 4px; }
+  }
 }
 .filters {
   margin-bottom: 16px;
@@ -271,12 +303,41 @@ textarea::placeholder {
 .ag-row {
   cursor: pointer;
 }
+.list .multipleDelete {color:#bb3347}
+.deletionCheck, .deletionCheck .ag-cell-wrapper {display:flex;align-items:center;justify-content:center}
+.deletionPreview {
+  padding-bottom:16px;
+  > p {margin:0 0 12px;padding:12px 14px;background:#f3f7fd;border-radius:6px;line-height:1.65;color:#455c7a}
+  > p[role=alert] {color:#ac283f;background:#fff1f3}
+  .deletionRows {overflow:auto;min-height:0}
+  table {width:100%;border-spacing:0;text-align:left}
+  th {position:sticky;top:0;background:#eef3fa;color:#455c7a}
+  th,td {padding:8px;border-bottom:1px solid #e2e9f2;overflow-wrap:anywhere}
+  th:last-child,td:last-child {width:56px;text-align:center}
+  td button {padding:0;width:28px;height:28px;justify-content:center}
+}
 .ag-row.picked {
   background: #edf4ff;
   box-shadow: inset 3px 0 #4076df;
 }
 .strong {
   font-weight: 600;
+}
+.classifierHeader .ag-header-cell-label,
+.ag-cell.classifierCell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.classifierBadge {
+  display: inline-block;
+  padding: 0 9px;
+  border-radius: 5px;
+  background: #dcf6ed;
+  color: #075e59;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 22px;
 }
 .status {
   &.STAGED {
@@ -751,21 +812,7 @@ dialog::backdrop {
 header {
   gap: 16px;
 }
-.signin {
-  width: 340px;
-  margin: 16vh auto;
-  padding: 30px;
-  display: grid;
-  gap: 14px;
-  background: #fff;
-  border: 1px solid #d7dfeb;
-  border-radius: 8px;
-  box-shadow: 0 8px 30px #19336112;
-}
-.signin label {
-  display: grid;
-  gap: 5px;
-}
+body:has(#app > .signin) { min-width: 0; }
 .toolsDialog {
   width: min(780px, 94vw);
   max-height: 85vh;

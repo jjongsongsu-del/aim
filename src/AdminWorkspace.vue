@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, nextTick } from "vue";
 import {
+  ListChecks,
   Settings,
   Network,
   UserRoundCog,
@@ -16,6 +17,10 @@ import {
   ChevronRight,
   ArrowLeft,
 } from "lucide-vue-next";
+import RequestTypes from "./RequestTypes.vue";
+const requestTypes=ref<InstanceType<typeof RequestTypes>>();
+import CheckSettings from "./CheckSettings.vue";
+const checks=ref<InstanceType<typeof CheckSettings>>();
 import AccessManager from "./AccessManager.vue";
 const access=ref<InstanceType<typeof AccessManager>>();
 import Metadata from "./Metadata.vue";
@@ -49,7 +54,7 @@ const tabs = [
   "사용자정의속성관리",
   "메타데이터",
   "데이터베이스",
-  "역할 관리","사용자별 역할","권한 관리","권한 변경 이력",
+  "역할 관리","사용자별 역할","권한 관리","권한 변경 이력","표준 점검 기준","신청유형 관리",
 ];
 const tab = ref(tabs[0]);
 const route = ref({
@@ -90,8 +95,8 @@ function changeRoute() {
 }
 
 const groups = [
-  { label: "표준 관리", items: [2, 6, 7, 8, 3] },
-  { label: "신청 및 결재", items: [0, 1, 5] },
+  { label: "표준 관리", items: [2, 6, 15, 7, 8, 3] },
+  { label: "신청 및 결재", items: [16, 0, 1, 5] },
   { label: "데이터 관리", items: [9, 10] },
   { label: "사용자 관리", items: [4,11,12,13,14] },
 ];
@@ -106,7 +111,7 @@ const icons = [
   Library,
   Columns3,
   Layers,
-  Database, Network,UserRoundCog,ShieldCheck,BookOpen,
+  Database, Network,UserRoundCog,ShieldCheck,BookOpen,ListChecks,Tags,
 ];
 const group = computed(
   () => groups.find((g) => g.items.includes(tabs.indexOf(tab.value)))?.label,
@@ -114,6 +119,8 @@ const group = computed(
 function leave() {
   if (pending.value) return false;
   return (
+    (requestTypes.value?.leave() ?? true) &&
+    (checks.value?.leave() ?? true) &&
     (access.value?.leave() ?? true) &&
     (manager.value?.leave() ?? true) &&
     (metadata.value?.canLeave() ?? true) &&
@@ -228,6 +235,8 @@ const roles = {
           {{ pending ? "관리자 설정을 불러오는 중입니다." : message }}
           <button v-if="!pending" @click="config">다시 시도</button>
         </div>
+        <RequestTypes v-else-if="tab===tabs[16]" ref="requestTypes" :flows="env.flows" />
+        <CheckSettings v-else-if="tab===tabs[15]" ref="checks" />
         <AccessManager v-else-if="tabs.indexOf(tab)>=11" :key="tab" :mode="tabs.indexOf(tab)-11" :people="env.people" ref="access" @saved="config"/>
         <Metadata v-else-if="tab === tabs[9]" embedded ref="metadata" />
         <DatabaseDesk v-else-if="tab === tabs[10]" embedded ref="database" />
@@ -487,8 +496,9 @@ const roles = {
   grid-template-columns: 222px minmax(0, 1fr);
   gap: 16px;
   padding: 18px 24px;
-  height: calc(100vh - 66px);
-  min-height: 520px;
+  flex: 1;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
 }
 .adminPage aside,
 .adminBody {
@@ -618,7 +628,6 @@ h1 svg {
 }
 @media (max-height: 910px) {
   .adminPage {
-    height: calc(100vh - 55px);
     padding: 12px 18px;
   }
   .group {

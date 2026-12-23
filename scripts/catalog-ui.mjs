@@ -46,7 +46,7 @@ try {
     ["용어", "금액", "AMT", ""],
   ]) {
     await click(kind);
-    await click("신규");
+    await click("신청항목추가");
     assert.equal(
       await p.getByRole("button", { name: "중복확인", exact: true }).count(),
       0,
@@ -103,7 +103,7 @@ try {
       "name, abbreviation, scope, automatic check and button state",
     );
   }
-  await click("신규");
+  await click("신청항목추가");
   await p.locator("#wordNm").fill("상태코드");
   await click("분할");
   await p.locator(".termSplit .trigger").waitFor();
@@ -123,11 +123,11 @@ try {
 
   await p.screenshot({ path: ".local/term.png" });
   await click("금칙어");
-  await click("신규");
+  await click("신청항목추가");
   await click("검색");
   await p.locator("dialog[open] tbody tr").first().dblclick();
   await click("단어");
-  await click("신규");
+  await click("신청항목추가");
   await click("공공표준 검색");
   await p.locator("dialog[open] input").fill("금액");
   await p.locator("dialog[open] button.primary").click();

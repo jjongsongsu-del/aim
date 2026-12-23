@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RequestRoute from "./RequestRoute.vue";
 import CustomSection from "./CustomSection.vue";
 import { ref, computed, onMounted } from "vue";
 import {
@@ -16,6 +17,7 @@ import { type Line, useSheetSelection } from "./sheetSelection";
 import ChangeComparison from "./ChangeComparison.vue";
 type Head = {
   divisions?: string;
+  typeName?:string;lineName?:string;
   id: number;
   title: string;
   note: string;
@@ -27,7 +29,7 @@ type Head = {
   rejected: number;
   waiting: number;
 };
-const props = defineProps<{ review: boolean; initial?: number | string }>();
+const props = defineProps<{ review: boolean; initial?: number | string; itemIds?:string[] }>();
 const emit = defineEmits<{
   close: [];
   edit: [row: Row, draft?: string];
@@ -62,8 +64,9 @@ const types: Record<string, string> = {
   UPDATE: "변경",
   DELETE: "삭제",
 };
+const requestType=ref("STANDARD"),line=ref(""),routeValid=ref(false),allowed=ref<string[]>([]);
 const eligible = (r: Line) =>
-  props.review ? !!r.myOrderSeq : session.requestDivisions.includes(r.stdDivCd) && (compose.value || r.statusCd==="APPLIED");
+  props.review ? !!r.myOrderSeq : session.requestDivisions.includes(r.stdDivCd) && (compose.value ? allowed.value.includes(r.targetTypeCd)||selected.value.includes(r.reqId) : r.statusCd==="APPLIED");
 const scopedHeaders = computed(() =>
   headers.value.filter(
     (h) =>
@@ -109,6 +112,7 @@ type Saved = {
   title: string;
   note: string;
   filter: string;
+  requestType?:string;lineId?:string;
   active?: string;
 };
 const saved = ref<Saved>();
@@ -116,7 +120,7 @@ const snapshot = () =>
   JSON.stringify([
     title.value,
     note.value,
-    selected.value,
+    selected.value,requestType.value,line.value,
     focus.value?.reqId,
     filter.value,
   ]);
@@ -127,6 +131,9 @@ const dirty = computed(
 );
 const oldKey = "sheet-draft:" + session.loginId;
 let migrated = false;
+let fromQueue=props.itemIds;
+const reasons=ref<Record<string,string>>({});
+const rejectReason=(id:string)=>reasons.value[id]?.trim()||reason.value.trim();
 async function persist() {
   if (!ready.value || !compose.value) return;
   const before = snapshot();
@@ -136,6 +143,7 @@ async function persist() {
     title: title.value,
     note: note.value,
     ids: selected.value,
+    requestType:requestType.value,lineId:line.value||null,
     active: focus.value?.reqId,
     filter: filter.value,
   });
@@ -153,7 +161,7 @@ async function autoSave() {
     (saved.value ||
       title.value ||
       note.value ||
-      selected.value.length ||
+      selected.value.length || requestType.value!=="STANDARD" || line.value ||
       migrated)
   )
     await persist();
@@ -173,6 +181,8 @@ async function show(id?: number | string) {
   header.value = data.header;
   rows.value = typeof id==="number" ? data.rows : data.rows.filter((r:Line)=>session.requestDivisions.includes(r.stdDivCd));
   saved.value = form?.header;
+  requestType.value=saved.value?.requestType??"STANDARD";
+  line.value=saved.value?.lineId??"";
   title.value = saved.value?.title ?? "";
   note.value = saved.value?.note ?? "";
   filter.value = saved.value?.filter || "";
@@ -182,7 +192,15 @@ async function show(id?: number | string) {
     ? form.rows.map((r: Line) => r.reqId)
     : data.selected || [];
   if(compose.value)selected.value=selected.value.filter(id=>rows.value.some(r=>r.reqId===id));
-  if (!form && compose.value) focus.value = visible.value[0];
+  reasons.value={};
+  if (!form && compose.value) {
+    if(fromQueue){
+      const ids=new Set(fromQueue);
+      selected.value=selected.value.filter(id=>ids.has(id));
+      if(selected.value.length!==ids.size)message.value="신청대기 목록이 변경되어 현재 대기 중인 항목만 선택했습니다.";
+    }
+    focus.value=picked.value[0]||visible.value[0];
+  }
   if (form?.unavailable)
     message.value =
       "이미 제출되었거나 사용할 수 없는 " +
@@ -192,6 +210,7 @@ async function show(id?: number | string) {
   ready.value = true;
   baseline.value = snapshot();
   migrated = false;
+  if(fromQueue){fromQueue=undefined;return;}
   if (!id && !props.review) {
     const raw = sessionStorage.getItem(oldKey);
     if (raw) {
@@ -243,6 +262,7 @@ function submit() {
       title: title.value,
       note: note.value,
       ids: selected.value,
+      requestType:requestType.value,lineId:line.value||null,
       draft: saved.value?.draft,
       revision: saved.value?.revision,
     });
@@ -267,6 +287,7 @@ function decide(action: string, label: string) {
     await session.call("sheets/" + id + "/process", {
       action,
       reason: reason.value,
+      reasons:action==="REJECT"?Object.fromEntries(picked.value.map(r=>[r.reqId,rejectReason(r.reqId)])):undefined,
       ids: selected.value,
       steps: Object.fromEntries(
         picked.value.map((r) => [r.reqId, r.myOrderSeq]),
@@ -352,8 +373,10 @@ function close() {
           <b>#{{ header.id }}　{{ header.title }}</b
           >　{{ header.applicant }} ·
           {{ new Date(header.created).toLocaleString("ko-KR") }}
+          <p>{{header.typeName}} · {{header.lineName}}</p>
           <p v-if="header.note">{{ header.note }}</p>
         </div>
+        <RequestRoute v-if="compose&&ready" v-model:request-type="requestType" v-model:line="line" :items="picked" :fallback="focus" @allowed="allowed=$event" @valid="routeValid=$event"/>
         <div class="filters">
           <select
             v-if="compose"
@@ -449,6 +472,7 @@ function close() {
                       : status[r.statusCd]
                   }}
                   {{ r.stepName }}
+                  <input v-if="review&&selected.includes(r.reqId)" class="perItem" v-model="reasons[r.reqId]" maxlength="500" :aria-label="r.wordNm+' 반려 사유'" :placeholder="reason||'개별 반려 사유'" @click.stop />
                 </td>
                 <td>
                   <button v-if="compose" @click="edit(r)">수정</button
@@ -548,7 +572,7 @@ function close() {
           <button
             class="primary"
             :disabled="
-              !ready || !title.trim() || !picked.length || !!needed.length
+              !ready || !routeValid || !title.trim() || !picked.length || !!needed.length
             "
             @click="submit"
           >
@@ -558,12 +582,12 @@ function close() {
         <div v-else-if="review && header" class="actions">
           <input
             v-model="reason"
-            placeholder="반려 사유 (반려 시 필수)"
+            placeholder="일괄 반려 사유" aria-label="일괄 반려 사유"
             maxlength="500"
           /><button
             class="red"
             :disabled="
-              !picked.length || !reason.trim() || dependent.some(eligible)
+              !picked.length || picked.some(r=>!rejectReason(r.reqId)) || dependent.some(eligible)
             "
             @click="decide('REJECT', '반려')"
           >
@@ -593,6 +617,7 @@ function close() {
   </dialog>
 </template>
 <style scoped>
+.perItem{display:block;width:100%;min-width:95px;height:30px}
 .sheet {
   width: min(1220px, 96vw);
   max-width: 96vw;
@@ -662,10 +687,10 @@ aside span {
   border-color: #96b9f7;
 }
 .page {
-  padding: 20px;
+  padding: 14px 20px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 10px;
   min-width: 0;
   overflow: auto;
 }

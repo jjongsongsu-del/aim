@@ -11,7 +11,7 @@ $env:MDM_DB_PASSWORD = Get-Content .local/pg-app -Raw
 $env:SPRING_PROFILES_ACTIVE = 'local'
 $base = 'http://127.0.0.1:18180/'
 function Test-MdmReady {
-    try { return (Invoke-WebRequest -UseBasicParsing -Uri $base -TimeoutSec 2).Content.Contains('<title>MDM') }
+    try { return (Invoke-WebRequest -UseBasicParsing -Uri $base -TimeoutSec 2).Content.Contains('<title>AiM') }
     catch { return $false }
 }
 if (!(Test-MdmReady)) {
@@ -23,6 +23,6 @@ if (!(Test-MdmReady)) {
         Start-Sleep -Seconds 1
     }
 }
-if (!(Test-MdmReady)) { throw 'Timed out waiting for MDM.' }
+if (!(Test-MdmReady)) { throw 'Timed out waiting for AiM.' }
 Write-Host $base
 if (!$WebOnly) { npm.cmd run desktop }

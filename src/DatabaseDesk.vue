@@ -1250,9 +1250,29 @@ main > div.dbDesk {
   border: 1px solid #dce4ee;
 }
 div.dbDesk {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
   width: 100%;
   max-height: none;
   min-height: 0;
+}
+div.dbDesk > fieldset {
+  margin: 0;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+div.dbDesk .workNav, div.dbDesk .feedback { flex-shrink: 0; }
+div.dbDesk .dbLayout {
+  height: 100%;
+  grid-template-rows: minmax(0, 1fr);
+}
+div.dbDesk .dbBody, div.dbDesk aside {
+  min-height: 0;
+  max-height: none;
+  overflow: auto;
+  overscroll-behavior: contain;
 }
 .dbDesk {
   width: min(1450px, 96vw);

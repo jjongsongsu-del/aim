@@ -53,7 +53,7 @@ select gen_random_uuid(),gen_random_uuid(),'INST','NEW','APPROVED',name,eng,abbr
   const click = (name) => p.getByRole("button", { name, exact: true }).click();
   try {
     await p.goto(new URL("/", url).href);
-    await click("표준 일괄 작업");
+    await click("표준 일괄작업");
     const grid = p.locator(".batch tbody tr");
     await p.locator(".batch .area").evaluate((el) => {
       const d = new DataTransfer();

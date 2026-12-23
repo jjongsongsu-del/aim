@@ -93,6 +93,12 @@ interface WordMapper {
         WHERE TBED_WORD_REQUEST.STATUS_CD='TEMP' AND TBED_WORD_REQUEST.APPLICANT=EXCLUDED.APPLICANT
         """)
     int save(Word w);
+    @Update("""
+        UPDATE TBED_WORD_REQUEST SET WORD_NM=#{wordNm},ENG_NM=#{engNm},ENG_ABBR_NM=#{engAbbrNm},
+        CLASS_YN=#{classYn},WORD_DESC=#{wordDesc},DETAIL=CAST(#{attrs} AS jsonb)
+        WHERE REQ_ID=CAST(#{reqId} AS uuid) AND STATUS_CD IN ('APPLIED','IN_REVIEW')
+        """)
+    int correct(Word w);
     @Update("UPDATE TBED_WORD_REQUEST SET CURRENT_YN=false WHERE REQ_ID=CAST(#{id} AS uuid) AND CURRENT_YN")
     int retire(String id);
     @Update("""

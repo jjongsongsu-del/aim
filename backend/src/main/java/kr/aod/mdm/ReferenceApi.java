@@ -61,12 +61,22 @@ class ReferenceApi {
         access(u,false);
         String name=trim(input.name);
         check(!name.isEmpty()&&name.length()<=100,"용어명을 1~100자로 입력하세요.");
+        return fragments(List.of(name));
+    }
+    @PostMapping("/term-words/batch")
+    Object termBatch(Principal u,@RequestBody List<String> names){
+        access(u,false);
+        check(!names.isEmpty()&&names.size()<=25&&names.stream().allMatch(n->!trim(n).isEmpty()&&n.length()<=100),"용어명은 1~100자로 최대 25건씩 입력하세요.");
+        return fragments(names);
+    }
+    private Object fragments(List<String> names){
+        String values=String.join(",",Collections.nCopies(names.size(),"(?::text)"));
         // One indexed lookup per distinct substring. Keep one usable sense as a draft suggestion.
         return ok(sql.queryForList("""
-            WITH fragments AS (
-              SELECT DISTINCT substr(?::text,i,n) AS part
-              FROM generate_series(1,?) i
-              CROSS JOIN LATERAL generate_series(1,?+1-i) n
+            WITH names(name) AS (VALUES %s), fragments AS (
+              SELECT DISTINCT substr(name,i,n) AS part
+              FROM names CROSS JOIN LATERAL generate_series(1,length(name)) i
+              CROSS JOIN LATERAL generate_series(1,length(name)+1-i) n
             )
             SELECT f.part AS "wordNm",x.english AS "engNm",x.abbr AS "engAbbrNm",
                    x.description AS "wordDesc",x.dictionary AS source
@@ -78,7 +88,7 @@ class ReferenceApi {
               ORDER BY (e.kind='WORD') DESC,(e.english<>'') DESC,(e.pos='명사') DESC,e.id
               LIMIT 1
             ) x
-            """,name,name.length(),name.length()));
+            """.formatted(values),names.toArray()));
     }
     record Book(Long id,String group,String name,boolean enabled){}
     @PostMapping("/book")

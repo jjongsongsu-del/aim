@@ -107,6 +107,7 @@ class Workflow {
         }
         return groups;
     }
+    void submitPlan(Word w,FlowGraph.Plan plan){graph.submitPlan(w,plan,1);}
     void submit(Word w){
         if(graph.submit(w))return;
         String kind=Set.of("FORBIDDEN","SYNONYM").contains(w.targetTypeCd())?"WORD":w.targetTypeCd();

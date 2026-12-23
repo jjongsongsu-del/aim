@@ -157,10 +157,14 @@ class Catalog {
         return d.values;
     }
 
-    Map<String,Integer> impact(String id){
+    Map<String,List<String>> dependents(){
         var inverse=new HashMap<String,List<String>>();
         for(var w:entries.values())for(var ref:w.detail().references(w.targetTypeCd()))
             inverse.computeIfAbsent(ref,k->new ArrayList<>()).add(w.wordId());
+        return inverse;
+    }
+    Map<String,Integer> impact(String id){return impact(id,dependents());}
+    Map<String,Integer> impact(String id,Map<String,List<String>> inverse){
         var depth=new LinkedHashMap<String,Integer>();
         var queue=new ArrayDeque<String>();
         depth.put(id,0);queue.add(id);

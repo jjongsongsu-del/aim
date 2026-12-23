@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from "vue";
+import { ref, computed, nextTick, onMounted, onUnmounted } from "vue";
 import {
   ClipboardPaste,
   FileUp,
@@ -12,7 +12,9 @@ import {
 } from "lucide-vue-next";
 import { useSession } from "./session";
 import StageButton from "./StageButton.vue";
-import { useBatch, layouts, parseClipboard, type BatchKind } from "./wordBatch";
+import TermChoices from "./TermChoices.vue";
+import {unregistered} from "./batchTerms";
+import { useBatch, layouts, parseClipboard, type BatchKind, type Line } from "./wordBatch";
 import FieldInput from "./FieldInput.vue";
 const session = useSession(),
   emit = defineEmits<{ staged: [id: string] }>();
@@ -46,6 +48,7 @@ const {
   excel,
   generate,
   stage,
+  words,domainNames,chooseTerm,splitRows,transferWords,
 } = useBatch();
 const file = ref<HTMLInputElement>(),
   area = ref<HTMLDivElement>();
@@ -62,7 +65,7 @@ const help = {
   WORD: "단어명부터 설명까지 엑셀 범위를 복사해 표에 붙여넣으세요.",
   DOMAIN: "그룹, 데이터타입, 길이를 입력하세요. 구성단어는 쉼표로 구분합니다.",
   CODE: "단일은 A=정상|B=중지, 계층은 A=본사|B=지사=A 형식입니다. 유효값 입력 시 목록 전체를 교체합니다.",
-  TERM: "도메인명에 승인된 도메인 또는 코드명을 입력하세요. 구성단어는 쉼표로 구분하며 신규 약어를 비우면 자동 조합합니다.",
+  TERM: "용어명 입력 후 Enter로 다음 행을 추가하세요. ★ 최우선 추천 · 초록색은 도메인어, 주황색은 미등록 단어입니다.",
 };
 const hints: Record<string, string> = {
   구성단어: "상태,코드",
@@ -84,6 +87,45 @@ const widths: Record<string, number> = {
   유효값: 170,
   설명: 146,
 };
+const missingDialog=ref<HTMLDialogElement>();
+const missingSelection=ref<string[]>([]),transferError=ref("");
+const missing=computed(()=>unregistered(selected.value));
+const inWordTab=computed(()=>new Set(buckets.value.WORD.map(w=>w.wordNm.trim())));
+const available=computed(()=>missing.value.map(w=>w.wordNm).filter(name=>!inWordTab.value.has(name)));
+const termRows=computed(()=>selected.value.filter(r=>r.applyType!=="DELETE"&&r.wordNm.trim()));
+async function enterTerm(e:KeyboardEvent,row:Line){
+  if(kind.value!=="TERM"||e.isComposing||e.keyCode===229||!row.wordNm.trim()||busy.value)return;
+  e.preventDefault();
+  if(rows.value.length>=500){error.value="한 번에 500행까지 작업할 수 있습니다.";return;}
+  const blank=add(row)!;
+  await nextTick();
+  area.value?.querySelector<HTMLInputElement>('[data-line="'+blank.key+'"]')?.focus();
+}
+function splitTerms(lookup=false){
+  run(async()=>{
+    const list=termRows.value;
+    await resolve(list);
+    const n=await splitRows(list,lookup);
+    onlyErrors.value=false;
+    notice.value=n+"건 분할 · 미등록 단어 "+missing.value.length+"건";
+    if(list.some(r=>r.split?.paths[r.split.selected].some(w=>w.statusCd==="TEMP")))notice.value+=" · 참조한 신청대기 신규 단어도 신청서에 포함됩니다.";
+    if(lookup){
+      transferError.value="";
+      missingSelection.value=[];
+      await nextTick();
+      missingDialog.value?.showModal();
+    }
+  });
+}
+function moveMissing(){
+  try{
+    const count=transferWords(missing.value.filter(w=>missingSelection.value.includes(w.wordNm)));
+    missingDialog.value?.close();
+    switchTab("WORD");
+    notice.value=count+"건을 단어 작업 표에 추가했습니다. 단어 신청추가 후 용어 탭에서 다시 분할하세요.";
+    nextTick(()=>area.value?.scrollTo(0,area.value.scrollHeight));
+  }catch(e){transferError.value=(e as Error).message;}
+}
 const details = ref(false);
 const extraColumns = computed(() =>
   layouts[kind.value].slice(2).filter((c) => {
@@ -128,9 +170,10 @@ function switchTab(next: BatchKind) {
   area.value?.focus({ preventScroll: true });
 }
 const ops = { NEW: "신규", UPDATE: "변경", DELETE: "폐기" };
+const workCount=computed(()=>rows.value.filter(r=>!r.placeholder).length);
 const counts = computed(() =>
   Object.keys(ops).map(
-    (op) => rows.value.filter((r) => r.applyType === op).length,
+    (op) => rows.value.filter((r) => !r.placeholder && r.applyType === op).length,
   ),
 );
 function change(e: Event) {
@@ -199,7 +242,7 @@ defineExpose({
 <template>
   <div class="batch">
     <div class="heading">
-      <h1>표준 일괄 작업</h1>
+      <h1>표준 일괄작업</h1>
       <div class="batchTabs">
         <button
           v-for="(label, key) in tabs"
@@ -211,7 +254,7 @@ defineExpose({
           }}<small v-if="buckets[key].length">{{ buckets[key].length }}</small>
         </button>
       </div>
-      <span class="end">데이터 표준관리　/　표준 일괄 작업</span>
+      <span class="end">데이터 표준관리　/　표준 일괄작업</span>
     </div>
     <div class="paper" :inert="busy">
       <div class="tools">
@@ -245,9 +288,13 @@ defineExpose({
         >
           <WandSparkles />영문약어명 일괄 생성
         </button>
+        <template v-if="kind==='TERM'">
+          <button class="right splitAction" :disabled="!termRows.length" @click="splitTerms()"><WandSparkles/>용어분할</button>
+          <button :disabled="!termRows.length" @click="splitTerms(true)">미등록단어 조회</button>
+        </template>
         <button
           :disabled="!selected.length"
-          :class="{ right: kind !== 'WORD' }"
+          :class="{ right: kind !== 'WORD' && kind !== 'TERM' }"
           @click="run(() => stage(true, () => {}))"
         >
           <ListChecks />검증
@@ -259,7 +306,7 @@ defineExpose({
         지정합니다.
       </div>
       <div class="tools line2">
-        <strong>전체 {{ rows.length }}건</strong>
+        <strong>전체 {{ workCount }}건</strong>
         <span v-for="(label, key, i) in ops" :class="key"
           >{{ label }} {{ counts[i] }}</span
         >
@@ -284,7 +331,7 @@ defineExpose({
         >
           등록 {{ target }} 대조
         </button>
-        <button @click="add" :disabled="rows.length >= 500">
+        <button @click="add()" :disabled="rows.length >= 500">
           <Plus />행 추가</button
         ><button :disabled="!selected.length" @click="discard">
           <Trash2 />행 삭제
@@ -305,7 +352,7 @@ defineExpose({
                 : {}
               : {
                   minWidth:
-                    660 +
+                    (kind==='TERM'?855:660) +
                     fields.length * 210 +
                     extraColumns.reduce((n, c) => n + (widths[c] || 145), 0) +
                     'px',
@@ -330,7 +377,7 @@ defineExpose({
               <col style="width: 124px" />
               <col
                 v-for="key in extraColumns"
-                :style="{ width: (widths[key] || 145) + 'px' }" />
+                :style="{ width: (key==='구성단어'&&kind==='TERM'?340:widths[key] || 145) + 'px' }" />
               <col v-for="f in fields" :key="f.id" style="width: 210px" />
               <col
             /></template>
@@ -368,6 +415,7 @@ defineExpose({
                 <input
                   type="checkbox"
                   v-model="r.checked"
+                  :disabled="r.placeholder"
                   :aria-label="r.wordNm + ' 선택'"
                 />
               </td>
@@ -392,6 +440,8 @@ defineExpose({
                   v-model="r.wordNm"
                   :aria-label="labels[0]"
                   @input="rename(r)"
+                  :data-line="r.key"
+                  @keydown.enter="enterTerm($event,r)"
                   :placeholder="labels[0] + ' 입력'"
                 />
                 <select
@@ -422,6 +472,7 @@ defineExpose({
                   aria-label="영문약어명"
                   v-model="r.engAbbrNm"
                   :readonly="
+                    (kind==='TERM' && !!r.split) ||
                     r.applyType === 'UPDATE' &&
                     ['CODE', 'DOMAIN'].includes(kind) &&
                     r.engAbbrNm === r.source?.engAbbrNm
@@ -460,8 +511,11 @@ defineExpose({
               </template>
               <template v-else
                 ><td v-for="col in extraColumns" :key="col">
+                  <TermChoices v-if="col==='구성단어' && r.split && r.applyType!=='DELETE'"
+                    v-model:paths="r.split.paths" :selected="r.split.selected" :words="words" compact
+                    @choose="chooseTerm(r,$event)"/>
                   <textarea
-                    v-if="col === '설명'"
+                    v-else-if="col === '설명'"
                     v-model="r.wordDesc"
                     :title="r.wordDesc"
                     aria-label="설명"
@@ -486,7 +540,11 @@ defineExpose({
                     :list="'batch-' + col"
                     @input="reset(r)"
                     :disabled="r.applyType === 'DELETE'"
-                  /></td
+                  />
+                  <small v-if="col==='도메인명'&&r.split&&r.applyType!=='DELETE'" :class="{bad:!r.extra[col]}">
+                    {{!r.extra[col]?'도메인 선택 필요':r.extra[col]===r.split.suggested?'자동 매핑':'직접 지정'}}
+                  </small>
+                  </td
               ></template>
               <td v-for="f in fields" :key="f.id">
                 <FieldInput
@@ -521,6 +579,9 @@ defineExpose({
           >
         </div>
       </div>
+      <datalist v-if="kind==='TERM'" id="batch-도메인명">
+        <option v-for="name in domainNames" :key="name" :value="name"/>
+      </datalist>
       <datalist
         v-for="(options, col) in {
           데이터타입: [
@@ -550,17 +611,47 @@ defineExpose({
         ><span class="right">최대 500행</span>
       </div>
     </div>
+    <dialog ref="missingDialog" class="missingDialog" aria-label="미등록단어 조회">
+      <h2>미등록 단어 <b>{{missing.length}}건</b></h2>
+      <p>선택한 용어의 현재 분할 조합을 기준으로 집계합니다. 단어 작업 표에 있는 단어는 중복 추가되지 않습니다.</p>
+      <div class="missingGrid">
+        <table aria-label="미등록 단어 목록">
+          <thead><tr><th><input type="checkbox" aria-label="미등록 단어 전체 선택"
+            :checked="!!available.length&&missingSelection.length===available.length"
+            :indeterminate="!!missingSelection.length&&missingSelection.length<available.length"
+            :disabled="!available.length" @change="missingSelection=missingSelection.length===available.length?[]:[...available]"/></th>
+            <th>단어명</th><th>영문명 · 약어</th><th>참조사전 · 설명</th><th>사용 용어</th></tr></thead>
+          <tbody><tr v-for="w in missing" :key="w.wordNm">
+            <td><input type="checkbox" :aria-label="w.wordNm+' 단어 추가 선택'" :value="w.wordNm"
+              v-model="missingSelection" :disabled="inWordTab.has(w.wordNm)"/></td>
+            <td><b>{{w.wordNm}}</b><small v-if="inWordTab.has(w.wordNm)">추가됨</small><small v-else-if="w.classifier">분류어 후보</small></td>
+            <td>{{w.engNm||"–"}}<small>{{w.engAbbrNm}}</small></td>
+            <td>{{w.source||"참조사전 일치 없음"}}<small>{{w.wordDesc}}</small></td>
+            <td>{{[...w.terms].join(", ")}}</td>
+          </tr></tbody>
+        </table>
+        <p v-if="!missing.length">미등록 단어가 없습니다.</p>
+      </div>
+      <p v-if="transferError" role="alert" class="bad">{{transferError}}</p>
+      <div class="tools"><strong>선택 {{missingSelection.length}}건</strong>
+        <button class="right" @click="missingDialog?.close()">닫기</button>
+        <button class="primary" :disabled="!missingSelection.length" @click="moveMissing"><Plus/>단어 일괄작업에 추가</button>
+      </div>
+    </dialog>
   </div>
 </template>
 <style scoped>
 .batch {
-  height: calc(100vh - 90px);
+  min-height: 0;
+  flex: 1;
   display: flex;
   flex-direction: column;
   font-size: 13px;
   color: #344963;
 }
+.batch > .heading { flex-shrink: 0; }
 .paper {
+  overflow: auto;
   background: #fff;
   border: 1px solid #d9e2ef;
   border-radius: 9px;
@@ -672,7 +763,7 @@ em {
   border-radius: 6px;
   overflow: auto;
   flex: 1;
-  min-height: 140px;
+  min-height: 90px;
   outline-color: #497cdc;
 }
 table {
@@ -760,4 +851,18 @@ tr:focus-within {
 .bottom {
   min-height: 26px;
 }
+.splitAction{color:#2456b4;background:#edf4ff;border-color:#b7ceef}
+td small{display:block;font-size:11px;color:#42668c;margin:2px 0}
+td small.bad{color:#b03a22}
+.missingDialog{width:min(980px,95vw);padding:22px;color:#2c425e}
+.missingDialog h2 b{font-size:14px;color:#215abc}
+.missingDialog p{line-height:1.65}
+.missingGrid{max-height:55vh;overflow:auto;border:1px solid #d7e0ee;border-radius:6px;margin-bottom:16px}
+.missingGrid table{min-width:720px}
+.missingGrid th:first-child{width:44px}
+.missingGrid th:nth-child(2){width:150px}
+.missingGrid td{padding:9px;line-height:1.5}
+.missingGrid td:nth-child(n+3){text-align:left}
+.missingGrid p{text-align:center;color:#576f8a}
+@media(max-width:1280px){.tools{gap:5px}.tools button{padding-inline:8px;font-size:12px}}
 </style>

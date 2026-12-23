@@ -10,7 +10,7 @@ try {
   for (const kind of ["WORD", "TERM", "DOMAIN", "CODE"]) {
     await p.goto("http://127.0.0.1:18180/");
     await click("표준 신청");
-    await click("신규");
+    await click("신청항목추가");
     await p.locator('select[aria-label="표준대상"]').selectOption(kind);
     await p.locator("#wordNm").fill("고객");
     await click("참조사전 검색");

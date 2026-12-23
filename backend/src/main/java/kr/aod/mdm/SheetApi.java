@@ -13,15 +13,16 @@ class SheetApi {
     private final tools.jackson.databind.json.JsonMapper json;
     private final WordMapper db;
     private final Workflow flow;
+    private final SheetRouting routing;
     private final StandardContract contract;
     private final WordApi api;
     private final JdbcTemplate sql;
-    SheetApi(WordMapper db,Workflow flow,StandardContract contract,WordApi api,JdbcTemplate sql,tools.jackson.databind.json.JsonMapper json){
-        this.json=json;
+    SheetApi(SheetRouting routing,WordMapper db,Workflow flow,StandardContract contract,WordApi api,JdbcTemplate sql,tools.jackson.databind.json.JsonMapper json){
+        this.routing=routing;this.json=json;
         this.db=db;this.flow=flow;this.contract=contract;this.api=api;this.sql=sql;
     }
-    record Submit(String title,String note,List<UUID> ids,UUID draft,UUID revision){}
-    record Process(List<UUID> ids,String action,String reason,Map<String,Integer> steps){}
+    record Submit(String title,String note,List<UUID> ids,UUID draft,UUID revision,String requestType,UUID lineId){}
+    record Process(List<UUID> ids,String action,String reason,Map<String,Integer> steps,Map<String,String> reasons){}
     static boolean pending(Word w){return Set.of("APPLIED","IN_REVIEW").contains(w.statusCd());}
     static Set<String> refs(Word w){
         return w.applyType().equals("DELETE")?Set.of():w.detail().references(w.targetTypeCd());
@@ -48,13 +49,27 @@ class SheetApi {
     }
     List<Map<String,Object>> lines(List<Word> rows,String login){
         var data=contract.page(rows,false,login);
+        var byRequest=new HashMap<String,Map<String,Object>>();
+        for(int i=0;i<rows.size();i++)byRequest.put(rows.get(i).reqId(),data.get(i));
+        if(!rows.isEmpty())sql.query("""
+            SELECT w.req_id::text, (mdm_allowed(?,'STANDARD_CORRECT',w.std_div_cd) AND w.apply_type<>'DELETE'
+              AND EXISTS(SELECT FROM tbst_turn t WHERE t.req_id=w.req_id AND t.owner_id=? AND t.final_step)) AS allowed,
+              CASE WHEN a.req_id IS NOT NULL THEN json_build_object('actor',a.actor,'reason',a.reason,'at',a.corrected_at,
+                'before',a.before_data,'after',a.after_data)::text END AS correction
+            FROM tbed_word_request w LEFT JOIN mdm_review_correction a ON a.req_id=w.req_id
+            WHERE w.req_id=ANY(string_to_array(?,',')::uuid[])
+            """,rs->{
+                var line=byRequest.get(rs.getString(1));
+                if(rs.getBoolean(2))line.put("canCorrect",true);
+                if(rs.getString(3)!=null)line.put("correction",json.readTree(rs.getString(3)));
+            },login,login,String.join(",",byRequest.keySet()));
         var originals=new HashMap<String,Word>();
         var deps=links(rows,originals);
         var names=new HashMap<String,String>();
         for(var w:rows)names.put(w.wordId(),w.wordNm());
         var wanted=new HashSet<String>();
-        for(var w:rows)if("UPDATE".equals(w.applyType())&&!"TEMP".equals(w.statusCd())){
-            wanted.addAll(refs(w));
+        for(var w:rows)if(!"TEMP".equals(w.statusCd())){
+            wanted.addAll(w.detail().references(w.targetTypeCd()));
             Word original=originals.get(w.baseId());
             if(original!=null)wanted.addAll(refs(original));
         }
@@ -77,7 +92,10 @@ class SheetApi {
                     else line.put("retried",true);
                 }
             }
-            if(!"UPDATE".equals(w.applyType())||"TEMP".equals(w.statusCd()))continue;
+            if("TEMP".equals(w.statusCd()))continue;
+            var labels=referenceLabels(w,names);
+            line.put("referenceNames",labels);
+            if(!"UPDATE".equals(w.applyType()))continue;
             // Compare the submitted revision with its immutable base, even after approval.
             Word base=originals.get(w.baseId());
             if(base==null||!base.wordId().equals(w.wordId()))continue;
@@ -94,23 +112,19 @@ class SheetApi {
                 change.put("after",after.get(key));
                 changes.add(change);
             }
-            var labels=new HashMap<String,String>();
-            var references=new HashSet<>(refs(base));
-            references.addAll(refs(w));
-            for(String id:references)if(names.containsKey(id))labels.put(id,names.get(id));
+            for(String id:refs(base))if(names.containsKey(id))labels.put(id,names.get(id));
             line.put("changes",changes);
-            line.put("referenceNames",labels);
         }
         return data;
     }
-    record SheetDraft(UUID draft,UUID revision,String title,String note,List<UUID> ids,UUID active,String filter){}
+    record SheetDraft(UUID draft,UUID revision,String title,String note,List<UUID> ids,UUID active,String filter,String requestType,UUID lineId){}
     record DeleteDraft(UUID revision){}
     private void requireDraft(boolean valid){
         if(!valid)throw new Invalid(409,"SHEET_DRAFT","초안이 변경되었거나 삭제되었습니다. 신청 현황을 새로고침하세요.");
     }
     private Map<String,Object> draftHeader(Principal u,UUID draft){
         var rows=sql.queryForList("""
-            SELECT draft,revision,title,note,created,active,filter_cd AS filter,cardinality(ids) AS total
+            SELECT draft,revision,title,note,created,active,filter_cd AS filter,cardinality(ids) AS total,"requestType","lineId"
             FROM mdm_sheet_draft WHERE draft=? AND applicant=?
             """,draft,u.getName());
         if(rows.isEmpty())throw new Invalid(404,"SHEET_DRAFT","임시저장한 신청서를 찾을 수 없습니다.");
@@ -155,6 +169,9 @@ class SheetApi {
             AND req_id=ANY(string_to_array(?,',')::uuid[]) ORDER BY req_id FOR UPDATE
             """,UUID.class,u.getName(),ids);
         check(available.size()==in.ids.size(),"다른 신청서에 제출된 항목이 있습니다. 작업 목록을 다시 조회하세요.");
+        sql.update("""
+            UPDATE mdm_sheet_draft SET "requestType"=?,"lineId"=? WHERE draft=? AND applicant=?
+            """,SheetRouting.typeCode(in.requestType),in.lineId,draft,u.getName());
         return ok(draftHeader(u,draft));
     }
     @PostMapping("/forms/{draft}/delete")
@@ -177,13 +194,45 @@ class SheetApi {
     @Transactional
     Object discard(Principal u,@PathVariable UUID id,@RequestBody Discard input){
         flow.require(u,"writer");
+        fresh(input.applyDtm!=null);
+        return discardItems(u,Map.of(id,input.applyDtm),false);
+    }
+    @GetMapping("/queue")
+    Object queue(Principal u){
+        flow.require(u,"writer");
+        return ok(sql.queryForList("""
+            SELECT w.req_id::text AS "reqId",w.std_div_cd AS "stdDivCd",w.target_cd AS "targetTypeCd",
+                   w.word_nm AS "wordNm",w.eng_abbr_nm AS "engAbbrNm",w.apply_type AS "applyType",
+                   to_char(w.apply_dtm AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "applyDtm"
+            FROM mdm_sheet_item i JOIN tbed_word_request w USING(req_id)
+            WHERE i.sheet_id IS NULL AND w.status_cd='TEMP' AND w.applicant=? AND mdm_allowed(?,'STANDARD_REQUEST',w.std_div_cd)
+            ORDER BY w.apply_dtm DESC,w.req_id
+            """,u.getName(),u.getName()));
+    }
+    @PostMapping("/queue/delete")
+    @Transactional
+    Object discardQueue(Principal u,@RequestBody Map<UUID,java.time.Instant> items){
+        flow.require(u,"writer");
+        check(items!=null&&!items.isEmpty()&&items.size()<=500,"신청대기 항목을 1~500건 선택하세요.");
+        return discardItems(u,items,true);
+    }
+    private Object discardItems(Principal u,Map<UUID,java.time.Instant> items,boolean staged){
         String owner=u.getName();
+        var removed=new HashSet<String>();
+        for(var id:new TreeSet<>(items.keySet())){
         var w=found(db.lock(id.toString()));
         flow.requireDivision(u,w.stdDivCd());
-        fresh(owner.equals(w.applicant()) && "TEMP".equals(w.statusCd()) && w.applyDtm().equals(input.applyDtm));
-        if(w.applyType().equals("NEW"))for(var other:db.drafts(owner))
-            if(!other.reqId().equals(w.reqId()) && refs(other).contains(w.wordId()))
+        fresh(owner.equals(w.applicant()) && "TEMP".equals(w.statusCd()) && w.applyDtm().equals(items.get(id)));
+        if(staged)fresh(sql.queryForObject("SELECT EXISTS(SELECT FROM mdm_sheet_item WHERE req_id=? AND sheet_id IS NULL)",Boolean.class,id));
+        if(w.applyType().equals("NEW"))removed.add(w.wordId());
+        }
+        if(!removed.isEmpty())for(var other:db.drafts(owner))
+            if(!items.containsKey(UUID.fromString(other.reqId()))&&!Collections.disjoint(refs(other),removed))
                 throw new Invalid(400,"DRAFT_REF",other.wordNm()+"에서 참조하고 있습니다. 해당 항목의 연결을 먼저 해제하세요.");
+        for(var id:items.keySet())discardOne(owner,id);
+        return ok(true);
+    }
+    private void discardOne(String owner,UUID id){
         sql.update("""
             UPDATE mdm_sheet_draft SET ids=array_remove(ids,?), active=CASE WHEN active=? THEN NULL ELSE active END,
             revision=gen_random_uuid() WHERE applicant=? AND ?=ANY(ids)
@@ -193,7 +242,7 @@ class SheetApi {
             var previous=json.readValue((String)row.get("payload"),RetryDraft.class);
             if(previous.items.stream().noneMatch(i->id.equals(i.draftId)))continue;
             var items=previous.items.stream().map(i->!id.equals(i.draftId)?i:new DraftItem(i.origin,null,null,i.wordNm,i.engNm,i.engAbbrNm,i.classYn,i.wordDesc,i.detail)).toList();
-            var updated=new RetryDraft(previous.sheet,previous.title,previous.note,items,previous.active,UUID.randomUUID());
+            var updated=new RetryDraft(previous.sheet,previous.title,previous.note,items,previous.active,UUID.randomUUID(),previous.requestType,previous.lineId);
             sql.update("UPDATE mdm_retry_draft SET payload=?,revision=? WHERE id=? AND owner_id=?",json.writeValueAsString(updated),updated.revision,row.get("id"),owner);
         }
         sql.update("DELETE FROM mdm_sheet_item WHERE req_id=? AND sheet_id IS NULL",id);
@@ -201,7 +250,6 @@ class SheetApi {
             UPDATE "TBED_REQUEST" SET "DSCRD_YN"=true WHERE "REQ_ID"=? AND "APLCNT_ID"=? AND "STATUS_CD"='TEMP'
             """,id,owner)==1);
         db.audit(id.toString(),owner,"DISCARDED");
-        return ok(true);
     }
     @GetMapping("/drafts")
     Object drafts(Principal u){
@@ -220,6 +268,39 @@ class SheetApi {
         var w=api.saveLine(u,f,null);
         sql.update("INSERT INTO mdm_sheet_item(req_id) VALUES(?::uuid) ON CONFLICT DO NOTHING",w.reqId());
         return ok(contract.row(w));
+    }
+    @PostMapping("/stage-deletions/{resource:words|terms|domains|codes|mixed}")
+    @Transactional
+    Object stageDeletions(Principal u,@PathVariable String resource,@RequestBody List<UUID> ids){
+        flow.require(u,"writer");
+        var requested=selected(ids);
+        var originals=db.submittedRevisions(String.join(",",requested));
+        fresh(originals.size()==requested.size());
+        for(var w:originals){
+            flow.requireDivision(u,w.stdDivCd());
+            if(!"mixed".equals(resource))StandardContract.kind(resource,w.targetTypeCd());
+            else Catalog.namespace(w.targetTypeCd());
+            fresh("APPROVED".equals(w.statusCd()));
+        }
+        serialize(originals);
+        var queued=new HashSet<>(sql.queryForList("""
+            SELECT w.word_id::text FROM mdm_sheet_item i JOIN tbed_word_request w USING(req_id)
+            WHERE w.applicant=? AND i.sheet_id IS NULL AND w.status_cd='TEMP'
+            """,String.class,u.getName()));
+        // Rebuild each deletion from its approved revision. Cross-item references
+        // are validated at submission, when the complete sheet is available.
+        for(var w:originals){
+            check(queued.add(w.wordId()),w.wordNm()+" 항목이 이미 신청대기에 있습니다. 중복 항목을 제외하세요.");
+            var form=new Form(null,UUID.fromString(w.wordId()),UUID.fromString(w.reqId()),
+                w.stdDivCd(),"DELETE","TEMP",w.wordNm(),w.engNm(),w.engAbbrNm(),w.classYn(),w.wordDesc(),w.targetTypeCd(),w.detail());
+            try{
+                var saved=api.saveLine(u,form,null);
+                sql.update("INSERT INTO mdm_sheet_item(req_id) VALUES(?::uuid)",saved.reqId());
+            }catch(Invalid e){
+                throw new Invalid(e.p.code(),e.p.key(),w.wordNm()+" · "+e.p.message());
+            }
+        }
+        return ok(Map.of("count",originals.size()));
     }
     @PostMapping("/retry/{id}")
     @Transactional
@@ -249,7 +330,7 @@ class SheetApi {
 
     record DraftItem(UUID origin,UUID draftId,java.time.Instant draftTime,String wordNm,String engNm,
                      String engAbbrNm,String classYn,String wordDesc,Map<String,Object> detail){}
-    record RetryDraft(Long sheet,String title,String note,List<DraftItem> items,UUID active,UUID revision){}
+    record RetryDraft(Long sheet,String title,String note,List<DraftItem> items,UUID active,UUID revision,String requestType,UUID lineId){}
     private String retryKey(Long sheet,UUID origin){
         return sheet==null?"R:"+origin:"S:"+sheet;
     }
@@ -325,7 +406,7 @@ class SheetApi {
             }
         }
         String key=retryKey(in.sheet,first);
-        var draft=new RetryDraft(in.sheet,in.title,in.note,in.items,in.active,UUID.randomUUID());
+        var draft=new RetryDraft(in.sheet,in.title,in.note,in.items,in.active,UUID.randomUUID(),in.requestType,in.lineId);
         String payload=json.writeValueAsString(draft);
         if(in.revision==null)sql.update("INSERT INTO mdm_retry_draft(id,owner_id,revision,payload) VALUES(?,?,?,?)",key,u.getName(),draft.revision,payload);
         else fresh(sql.update("UPDATE mdm_retry_draft SET payload=?,revision=? WHERE id=? AND owner_id=? AND revision=?",payload,draft.revision,key,u.getName(),in.revision)==1);
@@ -333,7 +414,7 @@ class SheetApi {
     }
     record Correction(UUID origin,UUID draftId,java.time.Instant draftTime,String wordNm,String engNm,
                       String engAbbrNm,String classYn,String wordDesc,Attributes detail){}
-    record Resubmit(Long sheet,String title,String note,List<Correction> items,UUID revision){}
+    record Resubmit(Long sheet,String title,String note,List<Correction> items,UUID revision,String requestType,UUID lineId){}
     @PostMapping("/resubmit")
     @Transactional
     Object resubmit(Principal u,@RequestBody Resubmit in){
@@ -362,7 +443,7 @@ class SheetApi {
                 trim(c.wordNm),trim(c.engNm),trim(c.engAbbrNm),trim(c.classYn),trim(c.wordDesc),
                 w.applicant(),null,null,null,null,w.baseId(),w.targetTypeCd(),d.json()));
         }
-        Object result=submitRows(u,rows,in.title,in.note);
+        Object result=submitRows(u,rows,in.title,in.note,in.requestType,in.lineId);
         if(in.revision!=null)fresh(sql.update("DELETE FROM mdm_retry_draft WHERE id=? AND owner_id=? AND revision=?",retryKey(in.sheet,first),u.getName(),in.revision)==1);
         return result;
     }
@@ -432,13 +513,13 @@ class SheetApi {
         if(review)flow.requireReviewer(u);else flow.require(u,"writer");
         String where=review?"EXISTS(SELECT 1 FROM mdm_sheet_item x JOIN tbst_turn t USING(req_id) WHERE x.sheet_id=s.id AND t.owner_id=?)":"s.applicant=?";
         var result=sql.queryForList("""
-            SELECT s.id,s.title,s.applicant,s.created,string_agg(DISTINCT w.std_div_cd,',') divisions,count(*) total,bool_or(i.origin IS NOT NULL) resubmission,
+            SELECT s.id,s.title,s.applicant,s.created,s."typeName",s."lineName",string_agg(DISTINCT w.std_div_cd,',') divisions,count(*) total,bool_or(i.origin IS NOT NULL) resubmission,
             count(*) FILTER(WHERE w.status_cd IN ('APPROVED','EXPIRED')) approved,
             count(*) FILTER(WHERE w.status_cd='WITHDRAWN') withdrawn,
             count(*) FILTER(WHERE w.status_cd IN ('APPLIED','IN_REVIEW')) waiting,
             count(*) FILTER(WHERE w.status_cd='REJECTED') rejected
             FROM mdm_sheet s JOIN mdm_sheet_item i ON i.sheet_id=s.id JOIN tbed_word_request w USING(req_id)
-            WHERE """+" "+where+" GROUP BY s.id,s.title,s.applicant,s.created ORDER BY s.id DESC",u.getName());
+            WHERE """+" "+where+" GROUP BY s.id,s.title,s.applicant,s.created,s.\"typeName\",s.\"lineName\" ORDER BY s.id DESC",u.getName());
         if(overview){
             if(!review)result.addAll(sql.queryForList("""
                 SELECT draft,revision,title,applicant,created,
@@ -537,7 +618,7 @@ class SheetApi {
     }
     private List<Map<String,Object>> stepRows(Long sheet,String ids){
         return sql.queryForList("""
-            SELECT r.req_id::text,r.step_no,r.step_nm,r.step_type,r.vote_rule,r.owner_id,
+            SELECT r.req_id::text,r.step_no,r.step_nm,r.step_type,r.vote_rule,r.owner_id,r.node_id,r.final_step,r.majority,
                    p.display_nm,r.decision,r.decided_at,t.owner_id IS NOT NULL AS active
             FROM mdm_step r LEFT JOIN tbst_person p ON p.login=r.owner_id
             LEFT JOIN tbst_turn t ON t.req_id=r.req_id AND t.owner_id=r.owner_id AND t.step_no=r.step_no
@@ -702,9 +783,9 @@ class SheetApi {
             fresh(w.applicant().equals(u.getName())&&w.statusCd().equals("TEMP"));
             rows.add(w);
         }
-        return submitRows(u,rows,in.title,in.note);
+        return submitRows(u,rows,in.title,in.note,in.requestType,in.lineId);
     }
-    private Object submitRows(Principal u,ArrayList<Word> rows,String title,String note){
+    private Object submitRows(Principal u,ArrayList<Word> rows,String title,String note,String requestType,UUID lineId){
         title=trim(title);note=trim(note);
         check(!title.isEmpty()&&title.length()<=120&&note.length()<=2000,"신청서 제목과 내용을 확인하세요.");
         var words=new HashSet<String>();
@@ -717,7 +798,10 @@ class SheetApi {
             if(w.applyType().equals("DELETE"))c.entries.remove(w.wordId());
             else c.entries.put(w.wordId(),w);
         }
-        var number=sql.queryForObject("INSERT INTO mdm_sheet(title,note) VALUES(?,?) RETURNING id",Long.class,title,note);
+        var route=routing.resolve(requestType,lineId,rows);
+        var number=sql.queryForObject("""
+            INSERT INTO mdm_sheet(title,note,"requestType","typeName","lineId","lineName") VALUES(?,?,?,?,?,?) RETURNING id
+            """,Long.class,title,note,route.type(),route.typeName(),route.lineId(),route.lineName());
         var deps=links(rows);
         var done=new HashSet<String>();
         while(!rows.isEmpty()){
@@ -728,7 +812,7 @@ class SheetApi {
             var form=new Form(UUID.fromString(w.reqId()),UUID.fromString(w.wordId()),w.baseId()==null?null:UUID.fromString(w.baseId()),
                 w.stdDivCd(),w.applyType(),"APPLIED",w.wordNm(),w.engNm(),w.engAbbrNm(),w.classYn(),w.wordDesc(),w.targetTypeCd(),w.detail());
             try{
-                Word saved=api.saveLine(u,form,catalog);
+                Word saved=api.saveLine(u,form,catalog,route.plan());
                 if(!saved.applyType().equals("DELETE"))catalog.entries.put(saved.wordId(),saved);
             }
             catch(Invalid e){throw new Invalid(e.p.code(),e.p.key(),w.wordNm()+" · "+e.p.message());}
@@ -738,6 +822,103 @@ class SheetApi {
         }
         return ok(number);
     }
+    @GetMapping("/progress/{id}")
+    @Transactional(readOnly=true,isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    Object progress(Principal u,@PathVariable UUID id){
+        var w=found(db.revision(id.toString()));
+        check(!"TEMP".equals(w.statusCd()),"제출된 항목을 선택하세요.");
+        if(!w.applicant().equals(u.getName())){
+            var sheets=sql.queryForList("SELECT sheet_id FROM mdm_sheet_item WHERE req_id=? AND sheet_id IS NOT NULL",Long.class,id);
+            if(!sheets.isEmpty())authorizedHeader(u,sheets.getFirst());
+            else if(!sql.queryForObject("SELECT EXISTS(SELECT FROM tbst_turn WHERE req_id=? AND owner_id=?)",Boolean.class,id,u.getName()))
+                throw new Invalid(403,"AUTH0002","결재 현황 조회 권한이 없습니다.");
+        }
+        return ok(routing.history(w,steps(null,id)));
+    }
+
+    record OverrideInput(int step,String reason,Correction item){}
+    @PostMapping("/correct/{id}")
+    @Transactional
+    Object correct(Principal u,@PathVariable UUID id,@RequestBody OverrideInput input){
+        flow.requireReviewer(u);
+        String actor=u.getName();
+        var sheets=sql.queryForList("""
+            SELECT s.id FROM mdm_sheet s JOIN mdm_sheet_item i ON i.sheet_id=s.id
+            WHERE i.req_id=? FOR UPDATE OF s
+            """,Long.class,id);
+        var original=found(db.lock(id.toString()));
+        String div=original.stdDivCd(),kind=original.targetTypeCd();
+        if(!flow.allows(actor,"STANDARD_CORRECT",div)||!flow.allows(actor,"STANDARD_APPROVE",div)
+            ||actor.equals(original.applicant())||!sql.queryForObject("""
+                SELECT EXISTS(SELECT 1 FROM tbst_turn WHERE req_id=? AND owner_id=? AND step_no=? AND final_step)
+                """,Boolean.class,id,actor,input.step))
+            throw new Invalid(403,"CORRECTION","해당 항목의 직권정정 권한과 현재 승인 단계를 확인하세요.");
+        fresh(pending(original));
+        check(!original.applyType().equals("DELETE"),"폐기 신청은 정정할 수 없습니다.");
+        var c=input.item;
+        String reason=trim(input.reason);
+        check(!reason.isEmpty()&&reason.length()<=500,"직권정정 사유를 1~500자로 입력하세요.");
+        check(c!=null&&id.equals(c.origin)&&c.detail!=null,"정정 항목을 확인하세요.");
+        var d=c.detail;
+        check(d.parts!=null&&d.sources!=null&&d.values!=null&&d.classifiers!=null&&d.codeSources!=null,"상세 속성을 확인하세요.");
+        String name=trim(c.wordNm),eng=trim(c.engNm),abbr=trim(c.engAbbrNm),desc=trim(c.wordDesc);
+        boolean domain=kind.equals("DOMAIN")||kind.equals("CODE");
+        boolean isNew=original.applyType().equals("NEW");
+        if(!isNew){
+            check(name.equals(original.wordNm()),"변경 신청에서 이름을 바꿀 수 없습니다.");
+            if(domain)check(abbr.equals(original.engAbbrNm()),"도메인 영문약어는 수정할 수 없습니다.");
+        }
+        if(kind.equals("WORD"))check(!name.equals(desc)&&Set.of("Y","N").contains(trim(c.classYn)),"설명과 분류어 여부를 확인하세요.");
+        db.serialize(div);
+        var catalog=new Catalog(db.catalog(div));
+        if(domain)d.infoType=d.format(name);
+        if(kind.equals("TERM")||kind.equals("CODE")&&!d.parts.isEmpty()){
+            var parts=catalog.parts(name,d.parts);
+            abbr=parts.stream().map(Word::engAbbrNm).collect(java.util.stream.Collectors.joining("_"));
+            if(kind.equals("TERM")){
+                eng=parts.stream().map(Word::engNm).collect(java.util.stream.Collectors.joining(" "));
+                d.infoType=catalog.require(d.domainId,"DOMAIN","CODE").detail().infoType;
+            }else eng="";
+        }
+        if(kind.equals("CODE")){
+            eng="";
+            if(d.parts.isEmpty()||!isNew)check(abbr.equals(original.engAbbrNm()),"코드 약어와 구성 단어를 확인하세요.");
+        }
+        contract.custom.validate(kind,d,true,original.detail());
+        if(isNew&&domain&&d.autoTerm){
+            var term=new Attributes();
+            term.custom=d.autoTermCustom;
+            contract.custom.validate("TERM",term,true,null);
+            d.autoTermCustom=term.custom;
+        }else d.autoTermCustom=original.detail().autoTermCustom;
+        check(sql.queryForObject("SELECT octet_length(?::jsonb::text)<=65535",Boolean.class,d.json()),"상세 내용은 65,535바이트 이내로 입력하세요.");
+        var corrected=new Word(original.reqId(),original.wordId(),div,original.applyType(),original.statusCd(),
+            name,eng,abbr,kind.equals("WORD")?c.classYn:"N",desc,original.applicant(),original.applyDtm(),
+            null,null,null,original.baseId(),kind,d.json());
+        catalog.validate(corrected,true);
+        var before=contract.fields(original);
+        var after=contract.fields(corrected);
+        check(!before.equals(after),"변경된 내용이 없습니다.");
+        fresh(db.correct(corrected)==1);
+        if(!sheets.isEmpty()){
+            var rows=db.sheet(sheets.getFirst());
+            for(var row:rows)if(pending(row)&&row.stdDivCd().equals(div)&&!row.applyType().equals("DELETE"))
+                catalog.entries.put(row.wordId(),row);
+            for(var row:rows)if(pending(row)&&row.stdDivCd().equals(div)&&refs(row).contains(original.wordId())){
+                if(row.targetTypeCd().equals("TERM")&&kind.equals("WORD"))
+                    check(original.engAbbrNm().equals(abbr)&&original.engNm().equals(eng),"연결된 용어 "+row.wordNm()+"의 영문명이 달라집니다. 함께 보완해 주세요.");
+                catalog.validate(row,true);
+            }
+            process(u,sheets.getFirst(),new Process(List.of(id),"APPROVE",null,Map.of(id.toString(),input.step),null));
+        }else api.processLine(u,id,new Decision("APPROVE",null,input.step));
+        check("APPROVED".equals(db.revision(id.toString()).statusCd()),"최종 승인 단계에서만 직권정정할 수 있습니다.");
+        sql.update("""
+            INSERT INTO mdm_review_correction(req_id,actor,step_no,reason,before_data,after_data)
+            VALUES(?,?,?,?,?::jsonb,?::jsonb)
+            """,id,actor,input.step,reason,json.writeValueAsString(before),json.writeValueAsString(after));
+        flow.notify(corrected,original.applicant(),"직권정정 승인 · "+reason);
+        return ok(true);
+    }
     @PostMapping("/{sheet}/process")
     @Transactional
     Object process(Principal u,@PathVariable long sheet,@RequestBody Process in){
@@ -745,6 +926,9 @@ class SheetApi {
         String action=trim(in.action);
         boolean approve=action.equals("APPROVE"),withdraw=action.equals("WITHDRAW");
         if(withdraw)flow.require(u,"writer");else flow.requireReviewer(u);
+        check(approve||withdraw||action.equals("REJECT"),"처리 유형을 확인하세요.");
+        var reasons=in.reasons==null?Map.<String,String>of():in.reasons;
+        check(todo.containsAll(reasons.keySet()),"선택하지 않은 항목의 반려 사유가 있습니다.");
         fresh(!sql.queryForList("SELECT id FROM mdm_sheet WHERE id=? FOR UPDATE",Long.class,sheet).isEmpty());
         var rows=db.sheet(sheet);
         var byId=new LinkedHashMap<String,Word>();
@@ -752,6 +936,10 @@ class SheetApi {
         for(String id:todo){
             Word w=found(byId.get(id));
             fresh(pending(w));
+            if(action.equals("REJECT")){
+                String reason=trim(reasons.getOrDefault(id,in.reason));
+                check(!reason.isEmpty()&&reason.length()<=500,w.wordNm()+" 반려 사유를 1~500자로 입력하세요.");
+            }
             if(withdraw)fresh(u.getName().equals(w.applicant()));
             else{
                 var turns=sql.queryForList("SELECT step_no FROM tbst_turn WHERE req_id=?::uuid AND owner_id=?",Integer.class,id,u.getName());
@@ -777,7 +965,7 @@ class SheetApi {
                 }
                 if(w.applyType().equals("DELETE"))checkDrop(w,new Catalog(db.catalog(w.stdDivCd())));
             }
-            api.processLine(u,UUID.fromString(id),new Decision(action,in.reason,withdraw?null:in.steps.get(id)));
+            api.processLine(u,UUID.fromString(id),new Decision(action,reasons.getOrDefault(id,in.reason),withdraw?null:in.steps.get(id)));
             todo.remove(id);
         }
         return ok(true);

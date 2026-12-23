@@ -88,7 +88,7 @@ try {
       env: {
         ...process.env,
         MDM_DB_PASSWORD: password,
-        MDM_META_HOSTS: "127.0.0.1:15438",
+        MDM_META_HOSTS: process.argv.includes("--generation") ? "" : "127.0.0.1:15438",
         MDM_META_KEY: randomBytes(32).toString("base64"),
         MDM_DELIVERY_KEY: randomBytes(32).toString("base64"),
         MDM_SMTP_HOST: "",
@@ -141,6 +141,16 @@ try {
   } else if(process.argv.includes("--catalog-entry")){
     await (await import("./catalog-entry-test.mjs")).testCatalogEntry(send,writer,url,db,reviewer);
     await (await import("./term-split-test.mjs")).testTermSplit(send,await headers("admin"),url,db);
+  } else if(process.argv.includes("--generation")){
+    await (await import("./generation-test.mjs")).testGeneration(send,writer,reviewer,await headers("admin"),url,db,schema,password);
+  } else if(process.argv.includes("--board")){
+    await (await import("./board-test.mjs")).testBoard(send,writer,reviewer,await headers("admin"),url);
+  } else if(process.argv.includes("--routing")){
+    await (await import("./routing-test.mjs")).testRouting(send,writer,reviewer,await headers("inspector"),await headers("admin"),url);
+  } else if(process.argv.includes("--sheets")){
+    await (await import("./sheet-test.mjs")).testSheets(send,writer,reviewer,await headers("alternate"));
+  } else if(process.argv.includes("--quality")){
+    await (await import("./quality-test.mjs")).testQuality(send,writer,await headers("admin"),url,db);
   } else if(process.argv.includes("--dashboard")){
     await (await import("./dashboard-test.mjs")).testDashboard(send,writer,reviewer,await headers("admin"),url,db);
   } else if(process.argv.includes("--admin-access")){

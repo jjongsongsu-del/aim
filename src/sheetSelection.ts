@@ -3,6 +3,8 @@ import type { Row } from "./catalog";
 export type Line = Row & {
   reqId: string;
   needs: string[];
+  canCorrect?: boolean;
+  correction?: {actor:string;at:string;reason:string;before:Record<string,unknown>;after:Record<string,unknown>};
   retried?: boolean;
   outcome?: { anchor: string; id: string; sheet?: number; original: string };
   retryComparison?: {
@@ -94,6 +96,8 @@ export type RetryItem = Pick<
 export type RetrySave = {
   savedAt: string;
   data: {
+    requestType?:string;
+    lineId?:string;
     title: string;
     note: string;
     active: string;

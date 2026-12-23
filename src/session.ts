@@ -141,7 +141,7 @@ export const useSession = defineStore("session", {
       }
       if (
         res.ok &&
-        (path.startsWith("export/") || /^posts\/\d+\/file$/.test(path))
+        (path.startsWith("export/") || path.startsWith("bulk-apply/template?") || /^posts\/\d+\/file$/.test(path))
       )
         return res.blob();
       if (res.status === 413) throw Error("첨부파일은 최대 10MB입니다.");

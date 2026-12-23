@@ -216,7 +216,7 @@ const latest = computed(() => data.value?.sync[0]);
           <button @click="emit('standard', 'WORD')">
             표준 조회 <ArrowUpRight />
           </button>
-          <button v-if="session.canRequest" @click="emit('batch')">표준 일괄 작업 <ArrowUpRight /></button>
+          <button v-if="session.canRequest" @click="emit('batch')">표준 일괄작업 <ArrowUpRight /></button>
           <button @click="emit('schemas')">관리스키마 <ArrowUpRight /></button>
         </div>
       </div>

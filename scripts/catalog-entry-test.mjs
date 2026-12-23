@@ -52,6 +52,42 @@ export async function testCatalogEntry(send, writer, url, db, reviewer) {
     await p.goto(new URL("/", url).href);
     await click("표준 조회");
     await p.locator(".ag-header-cell[col-id=classYn]").waitFor();
+    const initials = p.getByRole("group", { name: "첫 글자 검색" });
+    const toggle = initials.locator(".toggleInitials");
+    const letters = initials.locator("button[aria-pressed]:visible");
+    const checkCollapsed = async () => {
+      assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+      assert.deepEqual(await letters.allTextContents(), [
+        "전체",
+        ..."ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ",
+      ]);
+    };
+    await checkCollapsed();
+    await toggle.click();
+    assert.equal(await letters.count(), 56);
+    await click("a");
+    await p
+      .locator(".ag-cell[col-id=wordNm]")
+      .filter({ hasText: "Alpha" })
+      .waitFor();
+    await toggle.click();
+    await checkCollapsed();
+    assert.equal(await toggle.locator("b").innerText(), "a");
+    assert.equal(
+      await p.locator(".ag-cell[col-id=wordNm]").first().innerText(),
+      "Alpha",
+    );
+    await toggle.click();
+    assert.equal(
+      await initials.locator("[aria-pressed=true]").innerText(),
+      "a",
+    );
+    await click("8");
+    await p
+      .locator(".ag-cell[col-id=wordNm]")
+      .filter({ hasText: "8자리" })
+      .waitFor();
+    await toggle.click();
     await click("ㄱ");
     await p.locator(".ag-cell[col-id=wordNm]").first().waitFor();
     assert.ok(
@@ -59,16 +95,27 @@ export async function testCatalogEntry(send, writer, url, db, reviewer) {
         (n) => /^[가-깋]/.test(n),
       ),
     );
-    const top=async selector=>(await p.locator(selector).first().boundingBox()).y;
-    assert.equal(await top("#wordNm"),await top("#engAbbrNm"));
-    assert.equal(await top("#engNm"),await top(".classifier .radios"));
-    assert.equal(await top(".wordLinks .line:first-child"),await top(".wordLinks .line:last-child"));
+    const top = async (selector) =>
+      (await p.locator(selector).first().boundingBox()).y;
+    assert.equal(await top("#wordNm"), await top("#engAbbrNm"));
+    assert.equal(await top("#engNm"), await top(".classifier .radios"));
+    assert.equal(
+      await top(".wordLinks .line:first-child"),
+      await top(".wordLinks .line:last-child"),
+    );
     await p.screenshot({ path: ".local/catalog-initials.png" });
+    await toggle.click();
     await click("용어");
     await p
       .locator(".ag-header-cell[col-id=wordNm]")
       .filter({ hasText: "용어명" })
       .waitFor();
+    await checkCollapsed();
+    await toggle.click();
+    assert.equal(await letters.count(), 56);
+    await click("8");
+    await toggle.click();
+    assert.equal(await toggle.locator("b").innerText(), "8");
     await click("ㄱ");
     assert.equal(
       await p.locator(".initials [aria-pressed=true]").innerText(),
@@ -130,6 +177,11 @@ export async function testCatalogEntry(send, writer, url, db, reviewer) {
     await last.getByLabel("유효값", { exact: true }).fill("04");
     await last.getByLabel("유효값명").fill("부산");
     await p.locator('[data-check="available"]').waitFor();
+    const stage = p.getByRole("button", { name: "신청추가(S)", exact: true });
+    await stage.hover();
+    assert.equal(await stage.getAttribute("title"), "Ctrl+S를 누르면 신청 대상에 추가됩니다.");
+    assert.equal(await stage.locator("u").innerText(), "S");
+    assert.equal(await stage.locator("u").evaluate(el=>getComputedStyle(el).textDecorationLine), "underline");
     await p.keyboard.press("Control+s");
     await p.locator(".detail .status.STAGED").waitFor();
     const drafts = async () => (await send("sheets/drafts")).rows;
@@ -140,7 +192,7 @@ export async function testCatalogEntry(send, writer, url, db, reviewer) {
     );
     assert.equal(common.detail.values[2].description, "행정");
     assert.equal(common.engAbbrNm, "VRFY_CD");
-    await click("신규");
+    await click("신청항목추가");
     await name.fill("개인별코드");
     await p.locator("#description").fill("개인별 코드 관리");
     await p.getByLabel("코드구분").selectOption("INDIVIDUAL");

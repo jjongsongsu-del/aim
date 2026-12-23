@@ -27,7 +27,7 @@ export async function testAccess(send, writer, reviewer, admin, url) {
       manager = await launch();
     assert.equal(await button(user, "관리자").count(), 0);
     await click(user, "표준 신청");
-    await click(user, "신규");
+    await click(user, "신청항목추가");
     await user.locator("#wordNm").fill("권한검증");
     await manager.getByLabel("개발 계정 전환").selectOption("admin");
     await click(manager, "관리자");

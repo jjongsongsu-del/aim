@@ -38,7 +38,7 @@ export async function testCatalogBatch(send, writer, reviewer, url, db) {
   const click = (name) => p.getByRole("button", { name, exact: true }).click();
   try {
     await p.goto(new URL("/", url).href);
-    await click("표준 일괄 작업");
+    await click("표준 일괄작업");
     for (const [kind, label, old, raw, field, fix, problem] of cases) {
       const drop = "폐기검증" + label;
       await db.query(
