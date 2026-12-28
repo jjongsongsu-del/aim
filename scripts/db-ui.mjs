@@ -11,7 +11,7 @@ export async function testUI(url, schema, password) {
     await p.goto(new URL("/", url).href);
     await click("관리스키마");
     await desk.locator(".node").filter({ hasText: "수집 대상" }).click();
-    await click("컬럼");
+    await chooseMenu(p,"컬럼","데이터베이스관리");
     await desk
       .locator("tbody tr")
       .filter({ hasText: "country" })
@@ -21,7 +21,7 @@ export async function testUI(url, schema, password) {
     assert.equal(await desk.getByText("수집스키마").count(), 1);
     assert.equal(await desk.getByText("메타수집").count(), 0);
     assert.equal(await desk.locator(".node").count(), 2);
-    await click("자동 동기화 이력");
+    await chooseMenu(p,"자동 동기화 이력","데이터베이스관리");
     await desk.getByText("수집 대상", { exact: true }).waitFor();
     await p.screenshot({ path: ".local/db-dashboard.png" });
     await click("대시보드");
@@ -84,3 +84,4 @@ export async function testUI(url, schema, password) {
     await browser.close();
   }
 }
+import {chooseMenu} from "./nav-test-utils.mjs";

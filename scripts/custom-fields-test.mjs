@@ -170,6 +170,14 @@ export async function testFields(send, writer, reviewer, admin, url, db) {
     ).rows[0];
     assert.equal(draft.detail.custom[schema.fields[0].id], "품질팀");
   }
+  for(const [kind,name,abbr] of [["FORBIDDEN","제한표현","NEXP"],["SYNONYM","대체표현","AEXP"]]){
+    const schema=await send(api+"/"+kind,{revision:0,fields:[field("관리 근거")]},admin);
+    const detail={parentId:current.wordId,custom:{[schema.fields[0].id]:"사전 검증"}};
+    const entry=await send("standard/aliases/apply",{...base,targetTypeCd:kind,wordNm:name,engAbbrNm:abbr,detail});
+    await send("approval/requests/"+entry.reqId+"/process",{action:"APPROVE",rejectReason:""},reviewer);
+    const found=(await send("standard/aliases?targetTypeCd="+kind+"&keyword="+abbr)).content[0];
+    assert.equal(found.detail.custom[schema.fields[0].id],"사전 검증");
+  }
   const browser = await chromium.launch({ channel: "chrome" });
   const p = await browser.newPage({ viewport: { width: 1440, height: 930 } });
   const errors = [];
@@ -194,6 +202,47 @@ export async function testFields(send, writer, reviewer, admin, url, db) {
       .locator(".customSection")
       .getByText("기획팀", { exact: true })
       .waitFor();
+    const toggle=p.locator(".ag-header .customToggleHeader button");
+    const customHeaders=p.locator('.ag-header-cell[col-id^="custom-"]');
+    for (const label of ["단어","용어","도메인","코드","금칙어","이음동의어"]){
+      if(label!=="단어")await click(label);
+      await p.locator("main[aria-busy=false]").waitFor();
+      await toggle.waitFor();
+      assert.equal(await toggle.innerText(),"");
+      assert.ok(await toggle.evaluate(button=>{
+        const b=button.getBoundingClientRect(), h=button.closest(".ag-header-cell").getBoundingClientRect();
+        return b.left>=h.left && b.right<=h.right && b.top>=h.top && b.bottom<=h.bottom;
+      }),"toggle should fit the header");
+      assert.equal(await toggle.getAttribute("aria-expanded"),"false");
+      assert.equal(await customHeaders.count(),0);
+      await toggle.click();
+      await customHeaders.first().waitFor();
+      assert.equal(await toggle.getAttribute("aria-expanded"),"true");
+      if(label==="단어"){
+        await p.locator('.ag-cell[col-id^="custom-"]').filter({hasText:"기획팀"}).first().waitFor();
+        await p.screenshot({path:".local/custom-expanded.png"});
+        assert.ok(await toggle.evaluate(el=>{
+          const b=el.getBoundingClientRect();
+          return el.contains(document.elementFromPoint(b.right-2,b.top+9));
+        }),"scrollbar must not cover the toggle");
+        await p.locator('.ag-cell[col-id=wordNm]').first().hover();
+        await p.mouse.wheel(1500,0);
+        await p.locator('.ag-header-cell[col-id^="custom-"]').filter({hasText:"사용처"}).waitFor();
+        await click("용어");
+        await p.locator("main[aria-busy=false]").waitFor();
+        assert.equal(await toggle.getAttribute("aria-expanded"),"false");
+        await click("단어");
+        await p.locator("main[aria-busy=false]").waitFor();
+        assert.equal(await toggle.getAttribute("aria-expanded"),"true");
+      }
+      if(["금칙어","이음동의어"].includes(label)){
+        await p.locator('.ag-cell[col-id^="custom-"]').filter({hasText:"사전 검증"}).first().waitFor();
+      }
+      await toggle.click();
+      await customHeaders.first().waitFor({state:"detached"});
+      assert.equal(await toggle.getAttribute("aria-expanded"),"false");
+    }
+    console.log("PASS icon-only header toggle for all six dictionaries, alias values persisted");
     await p.getByLabel("개발 계정 전환").selectOption("admin");
     await click("관리자");
     await click("사용자정의속성관리");
@@ -210,7 +259,7 @@ export async function testFields(send, writer, reviewer, admin, url, db) {
     await p.screenshot({ path: ".local/custom-admin.png" });
     await click("업무 화면으로");
     await p.getByLabel("개발 계정 전환").selectOption("writer");
-    await click("표준 신청");
+    await chooseMenu(p,"표준 신청");
     await click("신청항목추가");
     const area = p.locator(".customSection");
     await area.getByLabel("소관 부서").fill("개발팀");
@@ -225,7 +274,7 @@ export async function testFields(send, writer, reviewer, admin, url, db) {
     await area.getByLabel("근거").fill("시험");
     await area.getByLabel("관리팀", { exact: true }).check();
     await p.screenshot({ path: ".local/custom-register.png" });
-    await click("표준 일괄작업");
+    await chooseMenu(p,"표준 일괄작업");
     const headers = [
       "단어명",
       "영문명",
@@ -317,3 +366,4 @@ export async function testFields(send, writer, reviewer, admin, url, db) {
     await browser.close();
   }
 }
+import {chooseMenu} from "./nav-test-utils.mjs";

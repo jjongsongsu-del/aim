@@ -195,6 +195,7 @@ function change(e: Event) {
 }
 function onPaste(e: ClipboardEvent) {
   if (
+    area.value?.isConnected &&
     !busy.value &&
     !document.querySelector(".adminPage") &&
     !document.querySelector("dialog[open]") &&
@@ -233,6 +234,7 @@ function discard() {
     remove();
 }
 defineExpose({
+  busy,
   leave: () =>
     !busy.value &&
     (!hasWork.value ||

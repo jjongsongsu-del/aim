@@ -230,7 +230,7 @@ export async function testQuality(send, writer, admin, url, db) {
   try {
     await p.goto(new URL("/", url).href);
     await click("표준 조회");
-    await click("표준 점검");
+    await chooseMenu(p,"표준 점검");
     await p.locator(".quality .choices").waitFor();
     assert.equal(
       await p
@@ -289,3 +289,4 @@ export async function testQuality(send, writer, admin, url, db) {
     await browser.close();
   }
 }
+import {chooseMenu} from "./nav-test-utils.mjs";

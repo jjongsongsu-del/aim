@@ -50,7 +50,7 @@ export async function testBoard(send,writer,reviewer,admin,url){
   await click("신청서 상세 닫기");
   await p.getByLabel("개발 계정 전환").selectOption("reviewer");
   await p.locator("main > .dashboard").waitFor();
-  await click("표준 조회");await click("결재 대기");
+  await chooseMenu(p,"표준 조회");await chooseMenu(p,"결재 대기");
   await click("고객 표준 정비");
   await modal.locator(".strip .running.APPROVE").waitFor();
   await modal.getByLabel("이름검증 단어 선택").check();
@@ -121,8 +121,31 @@ export async function testBoard(send,writer,reviewer,admin,url){
   await p.getByText("검색 결과가 없습니다.").waitFor();
   console.log("PASS four applicant statuses, draft visibility and completed/withdrawn exclusion");
   await click("신청항목추가");
-  await p.getByRole("button",{name:"신청항목추가",exact:true}).waitFor();
-  await click("표준 조회");
+  await p.getByRole("button",{name:"신규",exact:true}).waitFor();
+  await p.locator("main[aria-busy=false]").waitFor();
+  const itemFilter=p.getByLabel("목록 필터",{exact:true});
+  assert.deepEqual(await itemFilter.locator("option").allTextContents(),["전체 신청상태","임시저장","신청중","반려"]);
+  const cells=p.locator('.ag-cell[col-id="statusCd"] .status');
+  await cells.filter({hasText:"신청중"}).first().waitFor();
+  assert.ok((await cells.allTextContents()).every(label=>["신청중","반려","임시저장"].includes(label)));
+  await p.screenshot({path:".local/item-status.png"});
+  const itemPage=async statusCd=>send("approval/requests?keyword=검증&size=2&statusCd="+statusCd);
+  const allItems=await itemPage("ACTIVE_ITEMS");
+  assert.equal(allItems.totalElements,3);
+  assert.equal(allItems.totalPages,2);
+  assert.equal((await itemPage("IN_PROGRESS")).totalElements,1);
+  assert.equal((await itemPage("SAVED")).totalElements,0);
+  assert.equal((await itemPage("REJECTED")).totalElements,2);
+  for (const [code,label] of [["REJECTED","반려"],["IN_PROGRESS","신청중"],["SAVED","임시저장"]]){
+    await itemFilter.selectOption(code);
+    await p.locator("main[aria-busy=false]").waitFor();
+    await cells.filter({hasText:label}).first().waitFor();
+    assert.ok((await cells.allTextContents()).every(text=>text===label));
+  }
+  await click("신규");
+  assert.equal(await p.locator("#wordNm").inputValue(),"");
+  console.log("PASS request item statuses, filtered pagination, excluded queue and new form");
+  await chooseMenu(p,"표준 조회");
   await click("단어");
   await click("다중삭제");
   const selectAll=p.getByLabel("현재 페이지 전체 선택");
@@ -196,7 +219,9 @@ export async function testBoard(send,writer,reviewer,admin,url){
   await click("금칙어");
   await p.locator("main[aria-busy=false]").waitFor({state:"attached"});
   assert.equal(await p.getByRole("button",{name:"다중삭제",exact:true}).count(),0);
-  await click("표준 신청");
+  await chooseMenu(p,"표준 신청");
+  assert.equal(await p.getByLabel("신청서 검색").inputValue(),"완료검증");
+  await p.getByLabel("신청서 검색").fill("");
   await p.locator(".statusCards .queue").click();
   await p.getByLabel("이름검증 선택").waitFor();
   assert.equal((await dels()).length,5);
@@ -205,3 +230,4 @@ export async function testBoard(send,writer,reviewer,admin,url){
  }catch(e){await p.screenshot({path:".local/board-failed.png"});throw e}
  finally{await browser.close()}
 }
+import {chooseMenu} from "./nav-test-utils.mjs";

@@ -114,8 +114,8 @@ async function apply() {
       </button>
     </div>
     <p>
-      표준구분 전체에 적용됩니다. 위에서부터 등록 화면과 일괄 작업 양식에
-      표시됩니다. 사용을 해제해도 저장된 값은 유지됩니다.
+      모든 표준구분에 적용됩니다. 등록한 순서대로 신청 화면과 조회 목록에 표시됩니다.
+      사용을 해제해도 저장된 값은 유지됩니다.
     </p>
     <div class="editor">
       <div class="fields">
@@ -224,6 +224,7 @@ async function apply() {
 .fm {
   font-size: 13px;
 }
+.fm > .actions { flex-wrap: wrap; }
 .actions,
 .actions label {
   display: flex;

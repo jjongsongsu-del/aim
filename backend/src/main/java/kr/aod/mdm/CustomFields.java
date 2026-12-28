@@ -16,7 +16,8 @@ class CustomFields {
                  boolean required,boolean enabled,int maxLength,String hint) {}
     record Schema(long revision,List<Field> fields) {}
     static final List<String> STANDARD=List.of("WORD","TERM","DOMAIN","CODE");
-    private static final Map<String,List<String>> TARGETS=Map.of("STANDARD",STANDARD);
+    static final List<String> FIELD_TARGETS=List.of("WORD","TERM","DOMAIN","CODE","FORBIDDEN","SYNONYM");
+    private static final Map<String,List<String>> TARGETS=Map.of("STANDARD",FIELD_TARGETS);
     private final Workflow flow;
     private final JsonMapper json=JsonMapper.builder().build();
     private final Map<String,Schema> cache=new HashMap<>();
@@ -40,7 +41,7 @@ class CustomFields {
         return result;
     }
     List<Field> standard(String target){
-        return STANDARD.contains(target)?read("STANDARD",target).fields:List.of();
+        return FIELD_TARGETS.contains(target)?read("STANDARD",target).fields:List.of();
     }
     List<Field> active(String target){
         return standard(target).stream().filter(Field::enabled).toList();
@@ -57,7 +58,9 @@ class CustomFields {
         for(var f:old.fields)known.add(f.id);
         var names=new HashSet<String>();
         if(module.equals("STANDARD")){
-            for(String title:BulkApi.HEADERS.get(target+"_BATCH"))names.add(normalize(title));
+            var headers=BulkApi.HEADERS.getOrDefault(target+"_BATCH",
+                List.of("단어명","영문명","영문약어명","설명","대응 표준단어"));
+            for(String title:headers)names.add(normalize(title));
             names.addAll(List.of("표준구분","표준대상","항목명","영문약어","분류어","도메인그룹","구성단어(쉼표)","상태","신청일시"));
         }
         var fields=new ArrayList<Field>();

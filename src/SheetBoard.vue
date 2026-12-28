@@ -575,6 +575,13 @@ function move(n: number) {
 }
 watch([query,status,()=>api.standard],()=>{checked.value=[];groupFilter.value="";move(0);feedback.value=failure.value="";},{flush:"sync"});
 watch(groupFilter,()=>move(0));
+function filterStatus(value:string){
+  query.value="";
+  groupFilter.value="";
+  status.value=value || (props.review?"":"active");
+  move(0);
+}
+defineExpose({filterStatus});
 watch(
   () => props.revision,
   () => refresh(props.initial),

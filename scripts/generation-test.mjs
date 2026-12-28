@@ -151,7 +151,7 @@ async function runUi(url,send,writer,source,a,b){
  };
  try{
  await p.goto(new URL("/",url).href);
- await click("표준 조회");await click("표준 자동생성");
+ await click("표준 조회");await chooseMenu(p,"표준 자동생성");
  await click("표준자동생성작업 생성");
  await input("작업명").fill("전사 표준 정비");
  await snap("start");
@@ -191,7 +191,7 @@ async function runUi(url,send,writer,source,a,b){
  await click("목록으로");
  await snap("list");
  await change("admin");
- await click("표준 자동생성");
+ await chooseMenu(p,"표준 자동생성");
  await click("표준자동생성작업 생성");
  await input("작업명").fill("시스템 수집");
  await p.getByRole("button",{name:/DB연결.*스키마/}).click();
@@ -283,7 +283,7 @@ async function runUi(url,send,writer,source,a,b){
  assert.equal(await preview.count(),4);
  console.log("PASS DB and schema overrides, independent inheritance, restore common rules and rescan");
  await change("reviewer");
- await click("결재 대기");await click("직권정정 검증");
+ await chooseMenu(p,"결재 대기");await click("직권정정 검증");
  const detail=p.locator(".sheetDetail[open]");
  await detail.locator(".items tr").filter({hasText:"정정검증"}).click();
  await detail.locator(".facts").getByText("신청 설명",{exact:false}).waitFor();
@@ -299,9 +299,10 @@ async function runUi(url,send,writer,source,a,b){
  await detail.getByText("직권정정 후 승인했습니다.").waitFor();
  await click("신청서 상세 닫기");
  await change("writer");
- await click("표준 신청");await click("직권정정 검증");
+ await chooseMenu(p,"표준 신청");await click("직권정정 검증");
  await detail.locator(".items tr").filter({hasText:"정정검증"}).click();
  await detail.locator(".amended").getByText(/신청 설명.*정정한 설명/).waitFor();
  console.log("PASS 50/50 detail selection, correction edit, approval and applicant audit");
  }catch(e){await snap("error");throw e}finally{await browser.close()}
 }
+import {chooseMenu} from "./nav-test-utils.mjs";

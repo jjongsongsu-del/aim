@@ -159,7 +159,7 @@ try {
     await click("업무 화면으로");
     const req = await send(apply, { ...form, stdDivCd: code });
     await account("alternate");
-    await click("결재 대기");
+    await chooseMenu(p,"결재 대기");
     await p.getByText(name, { exact: true }).first().waitFor();
     await click("단건 결재");
     await p.getByText(/후보 1인 결정/).waitFor();
@@ -190,3 +190,4 @@ try {
   await b.close();
   await db.end();
 }
+import {chooseMenu} from "./nav-test-utils.mjs";

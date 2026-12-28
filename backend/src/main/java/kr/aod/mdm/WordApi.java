@@ -49,6 +49,7 @@ class WordApi {
             @PathVariable(required=false) String id,
             @RequestParam(defaultValue="") String targetTypeCd,@RequestParam(defaultValue="") String groupFilter,@RequestParam(defaultValue="") String stdDivCd,
             @RequestParam(defaultValue="") String statusCd,@RequestParam(defaultValue="") String keyword,@RequestParam(defaultValue="") String initial,
+            @RequestParam(defaultValue="") String searchField,@RequestParam(defaultValue="") String conditions,
             @RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="20") int size){
         String uri=request.getRequestURI();
         String view=uri.substring(uri.lastIndexOf('/')+1);
@@ -74,9 +75,10 @@ class WordApi {
         String category=Objects.toString(request.getParameter("codeDivCd"),"");
         if(request.getParameter("domainGrpNm")!=null)groupFilter=request.getParameter("domainGrpNm");
         if(request.getParameter("codeTypeCd")!=null)groupFilter=StandardContract.code(request.getParameter("codeTypeCd"));
-        long count=db.count(view,u.getName(),trim(id),stdDivCd,statusCd,targetTypeCd,groupFilter,category,initial,keyword);
+        var search=CatalogSearch.parse(view,targetTypeCd,keyword,searchField,conditions,fields());
+        long count=db.count(view,u.getName(),trim(id),stdDivCd,statusCd,targetTypeCd,groupFilter,category,initial,search);
         if(view.equals("history")&&count==0)throw new Invalid(404,"CMN0001","변경 이력 대상을 찾을 수 없습니다.");
-        var rows=db.list(view,u.getName(),trim(id),stdDivCd,statusCd,targetTypeCd,groupFilter,category,initial,keyword,size,(long)page*size);
+        var rows=db.list(view,u.getName(),trim(id),stdDivCd,statusCd,targetTypeCd,groupFilter,category,initial,search,size,(long)page*size);
         return ok(Map.of("content",contract.page(rows,view.equals("history"),u.getName()),"totalElements",count,"totalPages",(count+size-1)/size));
     }
     @GetMapping("/standard/{resource:words|domains|terms|codes|aliases}/{id}")
@@ -331,20 +333,22 @@ class WordApi {
 
     @GetMapping("/export/{view}")
     ResponseEntity<byte[]> export(Principal u,@PathVariable String view,@RequestParam(defaultValue="") String stdDivCd,
+        @RequestParam(defaultValue="") String searchField,@RequestParam(defaultValue="") String conditions,
         @RequestParam(defaultValue="") String keyword,@RequestParam(defaultValue="") String initial,@RequestParam(defaultValue="") String statusCd,@RequestParam(defaultValue="") String targetTypeCd,@RequestParam(defaultValue="") String groupFilter,@RequestParam(defaultValue="") String category) throws IOException {
         check(Set.of("words","requests","pending").contains(view),"내보내기 대상을 확인하세요.");
         if(view.equals("pending"))flow.requireReviewer(u);
-        var data=db.list(view,u.getName(),"",stdDivCd,statusCd,targetTypeCd,groupFilter,category,initial,keyword,10001,0);
+        var search=CatalogSearch.parse(view,targetTypeCd,keyword,searchField,conditions,fields());
+        var data=db.list(view,u.getName(),"",stdDivCd,statusCd,targetTypeCd,groupFilter,category,initial,search,10001,0);
         check(data.size()<=10000,"검색 조건을 좁혀 1만 건 이하로 내려받으세요.");
         try(var book=new XSSFWorkbook();var out=new ByteArrayOutputStream()){
             var sheet=book.createSheet("표준관리");
             int i=0;
             var header=sheet.createRow(0);
-            for(String title:List.of("표준구분","표준대상","TERM".equals(targetTypeCd)?"용어명":"WORD".equals(targetTypeCd)?"단어명":"항목명","영문명","영문약어명","분류어 여부","설명","상태","신청일시")){
+            for(String title:List.of("표준구분","표준대상",switch(targetTypeCd){case "TERM"->"용어명";case "WORD"->"단어명";case "DOMAIN"->"도메인명";case "FORBIDDEN"->"금칙어명";case "SYNONYM"->"이음동의어명";default->"항목명";},"영문명","영문약어명","분류어 여부","설명","상태","신청일시")){
                 sheet.setColumnWidth(i,5500);header.createCell(i++).setCellValue(title);
             }
             var fields=new LinkedHashMap<String,List<CustomFields.Field>>();
-            for(String kind:CustomFields.STANDARD)if(targetTypeCd.isBlank()||kind.equals(targetTypeCd)){
+            for(String kind:CustomFields.FIELD_TARGETS)if(targetTypeCd.isBlank()||kind.equals(targetTypeCd)){
                 fields.put(kind,contract.custom.active(kind));
                 for(var field:fields.get(kind)){
                     sheet.setColumnWidth(i,5500);

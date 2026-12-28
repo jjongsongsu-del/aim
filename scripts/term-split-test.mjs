@@ -75,7 +75,7 @@ export async function testTermSplit(send, admin, url, db) {
     await click("닫기");
     console.log("PASS Enter row, split candidates, auto domain, missing word deduplication, transfer and tab persistence");
     p.once("dialog",d=>d.accept());
-    await click("표준 신청");
+    await chooseMenu(p,"표준 신청");
     await click("신청항목추가");
     await p.locator('[aria-label="표준대상"]').selectOption("TERM");
     const name = p.locator("#wordNm"),
@@ -106,7 +106,7 @@ export async function testTermSplit(send, admin, url, db) {
     await p.getByText("임시저장했습니다.",{exact:true}).waitFor();
     await p.locator(".termSplit .trigger").filter({hasText:"CRRN"}).waitFor();
     assert.equal(await eng.inputValue(),"Currency Record Sequence");
-    await click("신청항목추가");
+    await click("신규");
     await p.locator('[aria-label="표준대상"]').selectOption("TERM");
     await name.fill("통화");
     assert.equal(await abbr.inputValue(), "");
@@ -152,3 +152,4 @@ export async function testTermSplit(send, admin, url, db) {
     await browser.close();
   }
 }
+import {chooseMenu} from "./nav-test-utils.mjs";

@@ -95,20 +95,15 @@ header {
   color: #203968;
   gap: 8px;
 }
-.workNav {
-  display:flex; gap:6px; align-items:center;
-  background:white; padding:5px 20px; border-bottom:1px solid #dce4ef;
-  button { color:#54667f; border:none; height:31px; font-size:14px; }
-  button.on { background:#eaf1ff; color:#2657c3; }
-}
+.workTabs ~ main { --tab-height: 35px; }
 // Keep the navigation and title in flow. Only the work area takes the remaining height.
-html:has(#app > .workNav, #app > .adminPage, #app > main > .dbDesk) {
+html:has(#app > header.standardArea, #app > .adminPage, #app > main > .dbDesk) {
   &, body, #app { height: 100%; }
   #app, #app > main {
     display: flex;
     flex-direction: column;
   }
-  #app > header, .workNav, main > .heading { flex-shrink: 0; }
+  #app > header, main > .heading { flex-shrink: 0; }
   #app > main, main > section {
     flex: 1;
     min-height: 0;
@@ -269,6 +264,14 @@ h2 svg,
     b { background: $blue; color: white; border-radius: 4px; padding: 0 4px; }
   }
 }
+.ag-header-cell.customToggleHeader { padding: 0; }
+// The overlay scrollbar reserves a header spacer over the pinned toggle.
+.grid:has(.customToggleHeader) .ag-body-vertical-scroll.ag-scrollbar-invisible {
+  pointer-events: none;
+  .ag-body-vertical-scroll-start-spacer { visibility: hidden; }
+  .ag-body-vertical-scroll-viewport { pointer-events: auto; }
+}
+.customToggleHeader .ag-header-cell-comp-wrapper { justify-content: center; }
 .filters {
   margin-bottom: 16px;
 }
@@ -569,7 +572,7 @@ header.compactNav nav {
   header.compactNav .role span { display: none; }
 }
 @media (max-width: 1280px) {
-  header.compactNav .role, header.compactNav nav button svg { display: none; }
+  header.compactNav .role, header.compactNav nav button:not(.menuItem) svg { display: none; }
   header.compactNav nav button { padding-inline: 6px; }
 }
 @media (max-width: 1300px) {

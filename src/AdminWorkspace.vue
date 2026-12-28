@@ -1,22 +1,7 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, nextTick } from "vue";
-import {
-  ListChecks,
-  Settings,
-  Network,
-  UserRoundCog,
-  Tags,
-  Server,
-  ShieldCheck,
-  Send,
-  BookOpen,
-  Library,
-  Columns3,
-  Layers,
-  Database,
-  ChevronRight,
-  ArrowLeft,
-} from "lucide-vue-next";
+import { ref, computed, onMounted } from "vue";
+import { Settings, ChevronRight, ArrowLeft } from "lucide-vue-next";
+import { tabs, groups, icons } from "./adminMenu";
 import RequestTypes from "./RequestTypes.vue";
 const requestTypes=ref<InstanceType<typeof RequestTypes>>();
 import CheckSettings from "./CheckSettings.vue";
@@ -34,7 +19,8 @@ import References from "./References.vue";
 import FlowDesigner from "./FlowDesigner.vue";
 import { kinds } from "./catalog";
 const session = useSession();
-const emit = defineEmits<{ back: [] }>();
+const props=defineProps<{initialTab?:string}>();
+const emit = defineEmits<{ back: []; navigate:[tab:string] }>();
 const message = ref(""),
   failed = ref(false),
   ready = ref(false);
@@ -42,21 +28,7 @@ const panel = ref<HTMLDivElement>();
 const database = ref<InstanceType<typeof DatabaseDesk>>();
 const metadata = ref<InstanceType<typeof Metadata>>();
 const env = ref<any>({ people: [], turns: [], routes: [], templates: [] });
-const tabs = [
-  "결재선",
-  "담당자 변경",
-  "표준구분",
-  "코드 원본",
-  "계정·권한 관리",
-  "발송 관리",
-  "단어사전 기준",
-  "참조사전",
-  "사용자정의속성관리",
-  "메타데이터",
-  "데이터베이스",
-  "역할 관리","사용자별 역할","권한 관리","권한 변경 이력","표준 점검 기준","신청유형 관리",
-];
-const tab = ref(tabs[0]);
+const tab = ref(props.initialTab??tabs[0]);
 const route = ref({
   div: session.defaultDivision,
   kind: "WORD",
@@ -94,25 +66,6 @@ function changeRoute() {
   restore(r || { stages: session.local ? "reviewer" : "", majority: false });
 }
 
-const groups = [
-  { label: "표준 관리", items: [2, 6, 15, 7, 8, 3] },
-  { label: "신청 및 결재", items: [16, 0, 1, 5] },
-  { label: "데이터 관리", items: [9, 10] },
-  { label: "사용자 관리", items: [4,11,12,13,14] },
-];
-const icons = [
-  Network,
-  UserRoundCog,
-  Tags,
-  Server,
-  ShieldCheck,
-  Send,
-  BookOpen,
-  Library,
-  Columns3,
-  Layers,
-  Database, Network,UserRoundCog,ShieldCheck,BookOpen,ListChecks,Tags,
-];
 const group = computed(
   () => groups.find((g) => g.items.includes(tabs.indexOf(tab.value)))?.label,
 );
@@ -127,17 +80,8 @@ function leave() {
     (database.value?.canLeave() ?? true)
   );
 }
-defineExpose({ leave });
-function selectTab(t: string) {
-  if (t === tab.value || !leave()) return;
-  person.value.password = "";
-  nextTick(() => panel.value?.scrollTo(0, 0));
-  if (t === tabs[0] && route.value.div !== session.defaultDivision) {
-    route.value.div = session.defaultDivision;
-    changeRoute();
-  }
-  tab.value = t;
-  message.value = "";
+function selectTab(t:string){
+  if(t!==tab.value)emit("navigate",t);
 }
 
 onMounted(config);
@@ -180,6 +124,7 @@ function setAccess(p: {
     save("users/admin", { login: p.login, enabled });
 }
 const pending = ref(false);
+defineExpose({ pending, leave });
 async function save(action: string, data: any) {
   if (pending.value) return;
   pending.value = true;
@@ -226,7 +171,7 @@ const roles = {
       <div class="adminHead">
         <h2>{{ tab }}</h2>
         <span>{{ group }}</span>
-        <button class="end" @click="leave() && emit('back')">
+        <button class="end" @click="emit('back')">
           <ArrowLeft />업무 화면으로
         </button>
       </div>
@@ -410,12 +355,7 @@ const roles = {
             v-else-if="tab === tabs[8]"
             ref="manager"
             module="STANDARD"
-            :targets="{
-              WORD: '단어',
-              TERM: '용어',
-              DOMAIN: '도메인',
-              CODE: '코드',
-            }"
+            :targets="kinds"
             :schemas="session.schemas"
             @saved="(k, schema) => (session.schemas[k] = schema)"
           />

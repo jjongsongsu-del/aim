@@ -14,18 +14,15 @@ const props = defineProps<{
   inventory?: boolean;
   initialSystem?: string;
   initialHistory?: boolean;
+  initialId?:string;
+  initialFamily?:""|"TABLE"|"COLUMN"|"OTHER";
+  initialScope?:"C"|"M";
 }>();
 const session = useSession(),
   admin = !!props.embedded && session.canAdmin;
 type SystemRow = { id: string; name: string; description: string };
 type Environment = { code: string; label: string; enabled: boolean };
-const families = {
-  "": "데이터베이스",
-  TABLE: "테이블",
-  COLUMN: "컬럼",
-  OTHER: "기타오브젝트",
-};
-const family = ref<keyof typeof families>("");
+const family = ref(props.initialFamily??"");
 type DatabaseRow = {
   can_collect: boolean;
   totals?: Partial<
@@ -126,11 +123,6 @@ function toggle(row: Item, active: boolean) {
   if (active) checked.value[keyOf(row)] = row;
   else delete checked.value[keyOf(row)];
 }
-function changeFamily(next: keyof typeof families) {
-  if (panel.value && !confirm("작성 중인 설정을 닫을까요?")) return;
-  family.value = next;
-  run(() => select(id.value, scope.value === "H" ? "M" : scope.value));
-}
 const types = computed(() =>
   [...new Set(filters.value.map((f) => f.kind))]
     .filter((k) => {
@@ -204,10 +196,12 @@ async function feed() {
   syncs.value = await api("/dashboard");
 }
 onMounted(() => {
+  if(props.initialId)id.value=props.initialId;
   if (props.embedded) open(props.initialHistory, props.initialSystem);
 });
 defineExpose({
-  open,
+  busy, open,
+  context:()=>({databaseId:id.value,scope:scope.value==="C"?"C" as const:"M" as const}),
   canLeave: () =>
     !busy.value &&
     (!panel.value || confirm("작성 중인 데이터베이스 설정을 닫을까요?")),
@@ -224,7 +218,7 @@ function open(home = false, systemId?: string) {
         systemId
           ? dbs.value.find((d) => d.system_id === systemId)?.id || ""
           : id.value,
-        props.inventory ? "M" : admin ? "C" : "M",
+        props.inventory ? props.initialScope??"M" : admin ? "C" : "M",
       );
   });
 }
@@ -531,24 +525,6 @@ async function reset() {
       ref="modal"
       @cancel.prevent="close"
     >
-      <div class="workNav" v-if="inventory">
-        <button
-          v-for="(name, key) in families"
-          :class="{ on: family === key && !dashboard }"
-          :disabled="busy"
-          @click="changeFamily(key)"
-        >
-          {{ name }}
-        </button>
-        <button
-          class="push"
-          :disabled="busy || !!panel"
-          :class="{ on: dashboard }"
-          @click="open(!dashboard)"
-        >
-          {{ dashboard ? "목록으로" : "자동 동기화 이력" }}
-        </button>
-      </div>
       <div v-if="!embedded" class="dbTop">
         <h2>
           <Database />{{
@@ -1263,7 +1239,7 @@ div.dbDesk > fieldset {
   min-height: 0;
   overflow: auto;
 }
-div.dbDesk .workNav, div.dbDesk .feedback { flex-shrink: 0; }
+div.dbDesk .feedback { flex-shrink: 0; }
 div.dbDesk .dbLayout {
   height: 100%;
   grid-template-rows: minmax(0, 1fr);

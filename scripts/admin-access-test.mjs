@@ -143,7 +143,7 @@ export async function testAccess(send, writer, reviewer, admin, url) {
     );
     await user.getByLabel("개발 계정 전환").selectOption("reviewer");
     await button(user, "관리자").waitFor();
-    await button(user, "결재 대기").waitFor();
+    await button(await openMenu(user), "결재 대기").waitFor();
     await send(grant, { login: "reviewer", enabled: false }, admin);
     assert.deepEqual(errors, []);
     console.log(
@@ -161,3 +161,4 @@ export async function testAccess(send, writer, reviewer, admin, url) {
     await browser.close();
   }
 }
+import {openMenu} from "./nav-test-utils.mjs";

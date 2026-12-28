@@ -138,6 +138,11 @@ try {
     process.env.MDM_URL=new URL("/",url).href;
     await import("./graph-ui.mjs");
     await (await import("./admin-access-test.mjs")).testAccess(send,writer,reviewer,await headers("admin"),url);
+  } else if(process.argv.includes("--tabs")){
+    process.env.MDM_URL=new URL("/",url).href;
+    await import("./work-tabs-test.mjs");
+  } else if(process.argv.includes("--search")){
+    await (await import("./catalog-search-test.mjs")).testSearch(send,writer,await headers("admin"),url,db);
   } else if(process.argv.includes("--catalog-entry")){
     await (await import("./catalog-entry-test.mjs")).testCatalogEntry(send,writer,url,db,reviewer);
     await (await import("./term-split-test.mjs")).testTermSplit(send,await headers("admin"),url,db);

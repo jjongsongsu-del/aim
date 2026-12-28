@@ -65,7 +65,7 @@ const roles = {
     </option>
   </select>
   <span v-else>{{ session.dept }} · {{ session.name }}</span>
-  <button title="로그아웃" @click="emit('logout')"><LogOut /></button>
+  <button title="로그아웃" :disabled="busy" @click="emit('logout')"><LogOut /></button>
   <dialog ref="inbox" class="toolsDialog">
     <div class="bar">
       <h2>내 알림 · 최근 100건</h2>

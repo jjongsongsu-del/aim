@@ -86,7 +86,7 @@ try {
   assert.ok(res.ok);
   await p.goto(process.env.MDM_URL || "http://127.0.0.1:15173");
   await click("표준사전관리");
-  await click("표준 자동생성");
+  await chooseMenu(p,"표준 자동생성");
   await click("기존 정련 작업");
   await dialog.locator(".bar select").selectOption(id);
   await dialog.locator("input[type=file]").setInputFiles({
@@ -167,3 +167,4 @@ try {
   await db.query("COMMIT");
   await db.end();
 }
+import {chooseMenu} from "./nav-test-utils.mjs";

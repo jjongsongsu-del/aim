@@ -223,7 +223,7 @@ export async function testSheets(send, writer, reviewer, alternate) {
     try {
       await page.goto("http://127.0.0.1:18184");
       await page.getByLabel("개발 계정 전환").selectOption("reviewer");
-      await page.getByRole("button", {name:"결재 대기",exact:true}).click();
+      await chooseMenu(page,"결재 대기");
       const board = page.locator("main>.board");
       await board.getByRole("heading", { name: "결재 대기 목록" }).waitFor();
       await sheetNumber(board,sheet).click();
@@ -1196,3 +1196,4 @@ export async function testSheets(send, writer, reviewer, alternate) {
     "PASS mixed sheet, rollback, partial decisions, dependency checks, retry, approval order",
   );
 }
+import {chooseMenu} from "./nav-test-utils.mjs";

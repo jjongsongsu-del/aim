@@ -19,6 +19,7 @@ const props = defineProps<{
   form: Row;
   items: Entry[];
   editable: boolean;
+  physicalLookup?: boolean;
 }>();
 const emit = defineEmits<{ changed: []; error: [text: string] }>();
 const session = useSession(),
@@ -423,7 +424,7 @@ const links = computed(() =>
 );
 </script>
 <template>
-  <div class="extra">
+  <div class="extra" :class="{physicalLookup}">
     <CustomSection
       :schema="session.schemas[kind]"
       :values="d.custom"
@@ -516,7 +517,7 @@ const links = computed(() =>
           적용
         </button>
       </div>
-      <template v-if="!isTerm">
+      <template v-if="!isTerm && !physicalLookup">
         <fieldset :disabled="!editable" class="attrs">
           <label
             >도메인그룹 *<select
@@ -589,7 +590,7 @@ const links = computed(() =>
           ><button v-if="editable" @click="pick('분류어')">분류어 추가</button>
         </div>
       </template>
-      <div class="flags">
+      <div v-if="!physicalLookup" class="flags">
         <label v-for="k in flags"
           ><input type="checkbox" v-model="d[k]" :disabled="!editable" />{{
             captions[k]
@@ -858,6 +859,8 @@ const links = computed(() =>
   </div>
 </template>
 <style scoped>
+.physicalLookup { display: flex; flex-direction: column; }
+.physicalLookup > .customSection { order: 1; }
 .wordLinks {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

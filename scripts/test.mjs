@@ -95,7 +95,7 @@ try {
   assert.equal((await send(root + "?keyword=" + name)).totalElements, 0);
   await send(apply, form, writer, 400);
   await p.locator(".role").click();
-  await button("결재 대기").click();
+  await chooseMenu(p,"결재 대기");
   await p.getByRole("heading", { name: "결재 대기 목록" }).waitFor();
   await p.locator(".board .items tbody tr").filter({ hasText: name }).waitFor();
   await button("신청서 결재").click();
@@ -109,7 +109,7 @@ try {
     .click();
   await p.getByText("합의·승인 처리 완료").waitFor();
   await button("신청서 닫기").click();
-  await button("표준 조회").click();
+  await chooseMenu(p,"표준 조회");
   await p.getByText(name, { exact: true }).first().waitFor();
   const download = p.waitForEvent("download");
   await button("엑셀").click();
@@ -160,3 +160,4 @@ try {
 } finally {
   await b.close();
 }
+import {chooseMenu} from "./nav-test-utils.mjs";

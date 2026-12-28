@@ -97,8 +97,18 @@ export async function testCatalogEntry(send, writer, url, db, reviewer) {
     );
     const top = async (selector) =>
       (await p.locator(selector).first().boundingBox()).y;
-    assert.equal(await top("#wordNm"), await top("#engAbbrNm"));
-    assert.equal(await top("#engNm"), await top(".classifier .radios"));
+    const checkSummary = async (kind, groups) => {
+      await p.locator('.catalogSummary[data-kind="'+kind+'"]').waitFor();
+      assert.equal(await p.locator(".detail .meta").count(),0);
+      let prev=-1;
+      for(const group of groups){
+        const positions=await Promise.all(group.map(selector=>top(selector)));
+        assert.ok(positions.every(y=>y===positions[0] && y>prev),kind+" "+group.join(",")+" "+positions.join(","));
+        prev=positions[0];
+      }
+      await p.screenshot({path:".local/summary-"+kind+".png"});
+    };
+    await checkSummary("WORD",[["#standardDivision","#wordNm"],["#engAbbrNm","#engNm"],["#description"],[".classifier"]]);
     assert.equal(
       await top(".wordLinks .line:first-child"),
       await top(".wordLinks .line:last-child"),
@@ -111,6 +121,8 @@ export async function testCatalogEntry(send, writer, url, db, reviewer) {
       .filter({ hasText: "용어명" })
       .waitFor();
     await checkCollapsed();
+    await checkSummary("TERM",[["#standardDivision","#wordNm"],["#termDomain","#termDataType"],["#engAbbrNm","#engNm"]]);
+    await p.waitForFunction(()=>document.querySelector("#termDataType")?.value!=="–");
     await toggle.click();
     assert.equal(await letters.count(), 56);
     await click("8");
@@ -121,8 +133,28 @@ export async function testCatalogEntry(send, writer, url, db, reviewer) {
       await p.locator(".initials [aria-pressed=true]").innerText(),
       "ㄱ",
     );
+    await click("도메인");
+    await checkSummary("DOMAIN",[["#standardDivision","#groupNm"],["#wordNm","#engNm"],["#engAbbrNm","#infoType"],
+      ["#dataType","#length","#scale"],["#unit","#minimum","#maximum"],["#storage","#display"],
+      ["#description"],[".catalogSummary .flags"],[".extra .subtitle"]]);
+    assert.equal(await p.locator(".ag-header-cell[col-id=wordNm] .ag-header-cell-text").first().innerText(),"도메인명");
+    assert.equal(await p.locator('[aria-label="그룹 필터"] option:checked').innerText(),"도메인그룹");
+    assert.equal(await p.locator(".detail .flags").count(),1);
     await click("코드");
+    const codeLayout=[["#standardDivision","#groupNm","#wordNm"],["#engAbbrNm","#infoType"],["#description"],
+      ["#dataType","#length","#scale"],["#unit","#minimum","#maximum"],["#storage","#display"],
+      [".catalogSummary .flags"],[".extra .subtitle"]];
+    await checkSummary("CODE",codeLayout);
+    for (const width of [1080,1280,1440,1920]) {
+      await p.setViewportSize({width,height:900});
+      const flags=p.locator(".catalogSummary .flags");
+      assert.equal(await flags.getByRole("checkbox").count(),6);
+      assert.ok(await flags.evaluate(el=>el.scrollWidth<=el.clientWidth+1 &&
+        new Set([...el.querySelectorAll("label")].map(n=>n.offsetTop)).size===1),"checkbox layout "+width);
+    }
+    await p.setViewportSize({width:1440,height:960});
     await click("신규");
+    await p.locator(".detail .meta").waitFor();
     assert.equal(await p.locator("#engNm").count(), 0);
     await name.fill("검증코드");
     await p.waitForFunction(
@@ -192,7 +224,7 @@ export async function testCatalogEntry(send, writer, url, db, reviewer) {
     );
     assert.equal(common.detail.values[2].description, "행정");
     assert.equal(common.engAbbrNm, "VRFY_CD");
-    await click("신청항목추가");
+    await click("신규");
     await name.fill("개인별코드");
     await p.locator("#description").fill("개인별 코드 관리");
     await p.getByLabel("코드구분").selectOption("INDIVIDUAL");

@@ -22,7 +22,7 @@ try {
       0,
     );
   };
-  await win.getByRole("button", { name: "표준 점검", exact: true }).click();
+  await chooseMenu(win,"표준 점검");
   await win.getByRole("button", { name: "점검 실행", exact: true }).click();
   await win.locator(".quality .metrics").waitFor();
   await checkHeight();
@@ -31,7 +31,12 @@ try {
     .click();
   await win.locator("main .dbLayout").waitFor();
   await checkHeight();
-  console.log("PASS Electron standard audit and database layout");
+  await win.getByRole("tab", { name: "표준 점검", exact: true }).click();
+  await win.locator(".quality .metrics").waitFor();
+  await checkHeight();
+  await win.getByRole("tab", { name: "데이터베이스", exact: true }).click();
+  await win.locator("main .dbLayout").waitFor();
+  console.log("PASS Electron standard audit results retained across database tab switch");
   await win.getByLabel("개발 계정 전환").selectOption("admin");
   await win.getByRole("button", { name: "관리자", exact: true }).click();
   await win.locator(".adminPage > aside").getByText("표준 점검 기준").click();
@@ -46,3 +51,4 @@ try {
 } finally {
   await app.close();
 }
+import {chooseMenu} from "./nav-test-utils.mjs";

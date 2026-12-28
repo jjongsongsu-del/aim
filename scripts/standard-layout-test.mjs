@@ -5,8 +5,10 @@ const browser = await chromium.launch({ channel: "chrome" });
 const page = await browser.newPage();
 page.setDefaultTimeout(10000);
 const click = async (name) => {
-  await page.getByRole("button", { name, exact: true }).click();
-  await page.locator("main[aria-busy=false]").waitFor({ state: "attached" });
+  if(["표준 신청","표준 일괄작업","표준 점검","표준 자동생성","결재 대기"].includes(name))await chooseMenu(page,name);
+  else if(["테이블","컬럼","기타오브젝트","자동 동기화 이력"].includes(name))await chooseMenu(page,name,"데이터베이스관리");
+  else await page.getByRole("button", { name, exact: true }).click();
+  await page.locator(name === "관리자" ? ".adminPage" : "main[aria-busy=false]").waitFor({ state: "visible" });
 };
 async function check(view, selector) {
   await page.locator(selector).first().waitFor();
@@ -80,7 +82,13 @@ try {
   await page.goto(process.env.MDM_URL || "http://127.0.0.1:18180/");
   await click("표준 조회");
   const standardMenu = ["표준 조회", "표준 신청", "표준 일괄작업", "표준 점검", "표준 자동생성"];
-  const menuLabels = () => page.locator('[aria-label="표준사전관리 하위 메뉴"] > button').allInnerTexts();
+  const menuLabels = async () => {
+    const panel = await openMenu(page);
+    const labels = await panel.getByRole("button").allInnerTexts();
+    await page.keyboard.press("Escape");
+    await page.mouse.move(5,120);
+    return labels;
+  };
   assert.deepEqual((await menuLabels()).slice(0, 5), standardMenu);
   await check("lookup", "main .list > .pager");
   assert.equal(await page.locator('.classifierHeader .ag-header-cell-text').innerText(),"분류어");
@@ -177,3 +185,4 @@ try {
 } finally {
   await browser.close();
 }
+import {chooseMenu,openMenu} from "./nav-test-utils.mjs";

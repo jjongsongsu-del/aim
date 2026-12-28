@@ -90,7 +90,7 @@ export async function testRouting(
       400,
     );
     await p.getByLabel("개발 계정 전환").selectOption("writer");
-    await click("표준 신청");
+    await chooseMenu(p,"표준 신청");
     await click("신청서 작성");
     const sheet = p.locator(".sheet[open]");
     await sheet.getByLabel("신청서 제목").fill(form.title);
@@ -179,3 +179,4 @@ export async function testRouting(
     await browser.close();
   }
 }
+import {chooseMenu} from "./nav-test-utils.mjs";

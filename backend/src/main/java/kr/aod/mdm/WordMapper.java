@@ -27,7 +27,9 @@ interface WordMapper {
           OR (#{view}='history' AND WORD_ID::text=#{id} AND (STATUS_CD IN ('APPROVED','EXPIRED') OR APPLICANT=#{user} OR EXISTS (SELECT 1 FROM TBST_REVIEW v WHERE v.req_id=TBED_WORD_REQUEST.req_id AND v.owner_id=#{user}))))
         AND (#{div}='' OR STD_DIV_CD=#{div})
         AND (#{status}='' OR STATUS_CD=#{status}
-          OR (#{view}='requests' AND STATUS_CD='TEMP' AND #{status} IN ('STAGED','SAVED')
+          OR (#{view}='requests' AND #{status} IN ('ACTIVE_ITEMS','IN_PROGRESS') AND STATUS_CD IN ('APPLIED','IN_REVIEW'))
+          OR (#{view}='requests' AND #{status}='ACTIVE_ITEMS' AND STATUS_CD='REJECTED')
+          OR (#{view}='requests' AND STATUS_CD='TEMP' AND #{status} IN ('STAGED','SAVED','ACTIVE_ITEMS')
           AND (#{status}='STAGED') = (REQ_ID IN (
         """ + STAGED_IDS + """
           ))))
@@ -35,18 +37,18 @@ interface WordMapper {
           CASE WHEN ascii(WORD_NM) BETWEEN 44032 AND 55203
             THEN substr('ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ',1+(ascii(WORD_NM)-44032)/588,1)
             ELSE upper(left(WORD_NM,1)) END = upper(#{initial}))
-        AND (strpos(lower(WORD_NM),lower(#{q}))>0 OR strpos(lower(ENG_NM),lower(#{q}))>0
-          OR strpos(lower(WORD_DESC),lower(#{q}))>0 OR strpos(lower(DETAIL->>'groupNm'),lower(#{q}))>0
-          OR strpos(lower(DETAIL->>'infoType'),lower(#{q}))>0
+        AND (#{search.keyword}='' OR strpos(lower(WORD_NM),lower(#{search.keyword}))>0 OR strpos(lower(ENG_NM),lower(#{search.keyword}))>0
+          OR strpos(lower(WORD_DESC),lower(#{search.keyword}))>0 OR strpos(lower(DETAIL->>'groupNm'),lower(#{search.keyword}))>0
+          OR strpos(lower(DETAIL->>'infoType'),lower(#{search.keyword}))>0
           OR EXISTS (SELECT 1 FROM TBED_WORD_REQUEST alias WHERE alias.CURRENT_YN
           AND alias.TARGET_CD='SYNONYM' AND alias.DETAIL->>'parentId'=TBED_WORD_REQUEST.WORD_ID::text
-          AND strpos(lower(alias.WORD_NM),lower(#{q}))>0)
-          OR strpos(lower(ENG_ABBR_NM),lower(#{q}))>0)
+          AND strpos(lower(alias.WORD_NM),lower(#{search.keyword}))>0)
+          OR strpos(lower(ENG_ABBR_NM),lower(#{search.keyword}))>0)
         """;
-    @Select(SELECT + FILTER + " ORDER BY CASE WHEN #{view}='history' THEN COALESCE(PROCESSED_DTM,APPLY_DTM) ELSE APPLY_DTM END DESC, REQ_ID LIMIT #{size} OFFSET #{offset}")
-    List<Word> list(String view,String user,String id,String div,String status,String target,String groupFilter,String category,String initial,String q,int size,long offset);
-    @Select("SELECT count(*) FROM TBED_WORD_REQUEST " + FILTER)
-    long count(String view,String user,String id,String div,String status,String target,String groupFilter,String category,String initial,String q);
+    @SelectProvider(type=CatalogSearch.class,method="list")
+    List<Word> list(String view,String user,String id,String div,String status,String target,String groupFilter,String category,String initial,CatalogSearch.Query search,int size,long offset);
+    @SelectProvider(type=CatalogSearch.class,method="count")
+    long count(String view,String user,String id,String div,String status,String target,String groupFilter,String category,String initial,CatalogSearch.Query search);
     @Select(SELECT+" WHERE WORD_ID=CAST(#{id} AS uuid) AND CURRENT_YN")
     Word current(String id);
     @Select(SELECT+" WHERE APPLICANT=#{user} AND STATUS_CD='TEMP' ORDER BY APPLY_DTM DESC")

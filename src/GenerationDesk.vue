@@ -30,7 +30,7 @@ const num=(n:number)=>n.toLocaleString("ko-KR");
 const date=(s:string)=>new Date(s).toLocaleString("sv-SE",{timeZone:"Asia/Seoul"}).slice(0,16);
 const label=(j:Job)=>j.stale?"재수집 필요":j.analyzed?"통계 확인":j.total?"컬럼 등록 완료":j.method==="DB"&&j.connections?"수집 대기":"등록 중";
 function leave(){return !busy.value&&(!(step.value===1&&title.value.trim())||confirm("입력 중인 작업명을 버릴까요?"))}
-defineExpose({leave});
+defineExpose({busy,leave});
 async function run(fn:()=>Promise<void>){
  if(busy.value)return;
  busy.value=true;error.value=notice.value="";

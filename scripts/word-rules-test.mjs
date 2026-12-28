@@ -154,7 +154,7 @@ export async function testWordRules(send, writer, admin, form, url, other, db) {
     await p.screenshot({ path: ".local/word-policy.png" });
     await p.keyboard.press("Escape");
     await p.reload();
-    await click("표준 신청");
+    await chooseMenu(p,"표준 신청");
     await click("신청항목추가");
     const name = p.locator("#wordNm"),
       abbr = p.locator("#engAbbrNm"),
@@ -225,11 +225,11 @@ export async function testWordRules(send, writer, admin, form, url, other, db) {
       "PASS Chrome settings, exact word and abbreviation hints, generation and draft deletion",
     );
     const select = (label) => p.getByLabel(label, { exact: true });
-    await click("표준 조회");
+    await chooseMenu(p,"표준 조회");
     await select("목록 필터").selectOption("INFO");
     await click("도메인");
     assert.equal(await select("목록 필터").inputValue(), "INFO");
-    await click("표준 신청");
+    await chooseMenu(p,"표준 신청");
     assert.equal(await select("신청서 표준구분").inputValue(), "INFO");
     await click("신청항목추가");
     assert.equal(await select("신청 항목 표준구분").inputValue(), "INFO");
@@ -241,10 +241,10 @@ export async function testWordRules(send, writer, admin, form, url, other, db) {
     await click("표준 신청");
     assert.equal(await select("신청서 표준구분").inputValue(), "INFO");
     await select("신청서 표준구분").selectOption("INST");
-    await click("표준 조회");
+    await chooseMenu(p,"표준 조회");
     assert.equal(await select("목록 필터").inputValue(), "INST");
     await select("목록 필터").selectOption("");
-    await click("표준 신청");
+    await chooseMenu(p,"표준 신청");
     assert.equal(await select("신청서 표준구분").inputValue(), "");
     console.log(
       "PASS standard scope across tabs, board, new item, bulk, reload, switch and reset",
@@ -323,3 +323,4 @@ export async function testWordRules(send, writer, admin, form, url, other, db) {
   await db.query("delete from tbed_word_request where std_div_cd='PERF'");
   await db.query("delete from tbst_division where code='PERF'");
 }
+import {chooseMenu} from "./nav-test-utils.mjs";

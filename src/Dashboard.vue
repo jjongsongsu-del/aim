@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, watch, ref, onUnmounted } from "vue";
+import { computed, watch, ref, onActivated, onDeactivated, onUnmounted } from "vue";
 import {
   ClipboardList,
   Bell,
@@ -90,8 +90,11 @@ watch(
   },
   { immediate: true },
 );
+let active=true;
+onActivated(()=>{active=true;});
+onDeactivated(()=>{active=false;});
 const timer = window.setInterval(() => {
-  if (!document.hidden && !busy.value) refresh();
+  if (active && !document.hidden && !busy.value) refresh();
 }, 60000);
 onUnmounted(() => clearInterval(timer));
 const tasks = computed(() => [
@@ -376,7 +379,7 @@ const latest = computed(() => data.value?.sync[0]);
 </template>
 <style scoped lang="scss">
 .dashboard {
-  height: calc(100vh - 86px);
+  height: calc(100vh - 86px - var(--tab-height, 0px));
   min-height: 640px;
   display: flex;
   flex-direction: column;
@@ -748,7 +751,7 @@ h2 svg {
 }
 @media (max-height: 910px) {
   .dashboard {
-    height: calc(100vh - 75px);
+    height: calc(100vh - 75px - var(--tab-height, 0px));
   }
 }
 @media (max-width: 1300px) {

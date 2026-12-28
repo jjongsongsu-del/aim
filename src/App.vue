@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import DeletionImpacts from "./DeletionImpacts.vue";
+import CustomColumnToggle from "./CustomColumnToggle.vue";
 import DeletionCheck from "./DeletionCheck.vue";
-import AimLogin from "./AimLogin.vue";
+import { dbTitles, type Page, type Destination, type PageControl } from "./workTabs";
 import StageButton from "./StageButton.vue";
 import StandardCheck from "./StandardCheck.vue";
 import WordBatch from "./WordBatch.vue";
@@ -9,13 +10,12 @@ import SheetBoard from "./SheetBoard.vue";
 import SheetDesk from "./SheetDesk.vue";
 import GenerationDesk from "./GenerationDesk.vue";
 import DatabaseDesk from "./DatabaseDesk.vue";
-import WorkspaceTools from "./WorkspaceTools.vue";
 import AdminWorkspace from "./AdminWorkspace.vue";
 import DataTable from "./DataTable.vue";
 import ImpactPanel from "./ImpactPanel.vue";
 import StandardReports from "./StandardReports.vue";
 import {active} from "./customFields";
-import { computed, ref, onMounted, watch } from "vue";
+import { computed, ref, onMounted, onActivated, onDeactivated, onUnmounted, watch } from "vue";
 import { AgGridVue } from "ag-grid-vue3";
 import {
   themeQuartz,
@@ -24,11 +24,6 @@ import {
   type GridApi,
 } from "ag-grid-community";
 import {
-  LayoutDashboard, Database, WandSparkles, Boxes, GitBranch, ShieldCheck,
-  Settings,
-  Table2,
-  BookOpen,
-  FilePenLine,
   ListChecks,
   Search,
   Plus,
@@ -37,8 +32,6 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  UserRound,
-
   Send,
   Save,
   History,
@@ -50,6 +43,10 @@ import {
   X,
 } from "lucide-vue-next";
 import EntryFields from "./EntryFields.vue";
+import CatalogSummary from "./CatalogSummary.vue";
+import CatalogFilters from "./CatalogFilters.vue";
+import {emptySearch,highlightCells,type Criteria} from "./catalogSearch";
+import AttributesForm from "./AttributesForm.vue";
 import {entryErrors} from "./entryValidation";
 const entryFields=ref<InstanceType<typeof EntryFields>>();
 import TermSplit from "./TermSplit.vue";
@@ -57,17 +54,17 @@ const termSplit=ref<InstanceType<typeof TermSplit>>();
 
 import { useSession } from "./session";
 import Dashboard from "./Dashboard.vue";
-const home = ref(true);
-const initialStatus = ref("");
+const props=defineProps<{page:Page;initial?:Destination}>();
+const emit=defineEmits<{navigate:[key:Page,destination?:Destination]; register:[page:PageControl]; back:[]; inbox:[]}>();
+const pageActive=ref(true);
+const home=props.page==="home";
+const adminOpen=props.page.startsWith("admin:");
+const database=props.page in dbTitles;
+const family=props.page==="TABLE"||props.page==="COLUMN"||props.page==="OTHER"?props.page:"";
+const boardPanel=ref<InstanceType<typeof SheetBoard>>();
 const dashboard = ref<InstanceType<typeof Dashboard>>();
-const tools = ref<InstanceType<typeof WorkspaceTools>>();
 const dbDesk = ref<InstanceType<typeof DatabaseDesk>>();
-const database = ref<{system?:string;history:boolean}>();
-function openDatabase(system?:string,history=false){
-  if(busy.value || !leave())return;
-  reset('requests');board.value=true;
-  database.value={system,history};
-}
+const mainArea=ref<HTMLElement>();
 type View = "requests" | "words" | "pending";
 import Bulk from "./Bulk.vue";
 
@@ -83,14 +80,26 @@ import {
   resources,
   warnings,
 } from "./catalog";
+const criteria=ref(emptySearch());
+const searchVersion=ref(0);
+const renderer=computed(()=>highlightCells(criteria.value));
+function applyCriteria(s:Criteria & {group:string;initial:string}){
+  criteria.value={field:s.field,keyword:s.keyword,rules:s.rules};
+  group.value=s.group;
+  initial.value=s.initial;
+  if(s.initial && /[a-z0-9]/i.test(s.initial))initialsExpanded.value=true;
+  search();
+}
 const initial = ref("");
 const initialsExpanded = ref(false);
-function resetInitials() {
+function resetCatalogSearch() {
+  criteria.value=emptySearch();
+  searchVersion.value++;
   initial.value = "";
   initialsExpanded.value = false;
 }
 const initialGroups = ["ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ", "abcdefghijklmnopqrstuvwxyz", "0123456789"];
-const target = ref<Kind | "">("");
+const target = ref<Kind | "">(props.initial?.category??(props.page==="words"?"WORD":""));
 const group = ref("");
 const items = ref<Entry[]>([]);
 const impact = ref<Impact>();
@@ -168,7 +177,7 @@ function changeKind(k: Kind) {
 function changeTarget(k: Kind | "") {
   if (!leave()) return;
   run(async () => {
-    resetInitials();
+    resetCatalogSearch();
     target.value = k;
     page.value = 0;
     group.value = "";
@@ -179,7 +188,7 @@ function changeTarget(k: Kind | "") {
 }
 function openStandard(result: { kind: Kind; reqId: string; listPage: number }) {
   run(async () => {
-    resetInitials();
+    resetCatalogSearch();
     target.value = result.kind;
     group.value = filter.value = query.value = "";
     page.value = result.listPage;
@@ -225,16 +234,13 @@ function showImpact() {
 }
 
 const session = useSession();
-const adminOpen=ref(false);
 const adminPanel=ref<InstanceType<typeof AdminWorkspace>>();
-watch(()=>[session.canAdmin, session.token],()=>{adminOpen.value=false});
 const views = {
   requests: "표준 신청",
   words: "표준 조회",
   pending: "결재 대기",
 };
 const divisions = computed(() => session.divisions);
-const initialized = ref(false);
 const timeline = ref<{ route: any[]; events: any[] }>({
   route: [],
   events: [],
@@ -264,17 +270,6 @@ async function showTimeline() {
     tab.value = "결재내역";
   });
 }
-function logout() {
-  if (leave()) {
-    adminOpen.value=false;
-    session.canAdmin=false;
-    session.token = "";
-    session.role = "";
-    reset("requests");
-    items.value = [];
-    error.value = msg.value = "";
-  }
-}
 function display(v: unknown) {
   return v == null
     ? "–"
@@ -292,12 +287,18 @@ const states: Record<string, string> = {
   REJECTED: "반려",
   WITHDRAWN: "철회",
 };
+const itemFilters = { SAVED: "임시저장", IN_PROGRESS: "신청중", REJECTED: "반려" };
+function statusLabel(code: string) {
+  if (view.value === "requests" && (code === "APPLIED" || code === "IN_REVIEW"))
+    return itemFilters.IN_PROGRESS;
+  return states[code];
+}
 const types: Record<string, string> = {
   NEW: "신규",
   UPDATE: "수정",
   DELETE: "삭제",
 };
-const view = ref<View>("requests"),
+const view = ref<View>(props.page==="words"?"words":props.page==="pending"?"pending":"requests"),
   query = ref(""),
   filter = ref(""),
   page = ref(0),
@@ -330,15 +331,8 @@ const nameChecked = ref(false);
 const writer = computed(() => session.canRequest);
 watch(()=>session.accessVersion,()=>{
   if(!session.token||busy.value)return;
-  if(home.value)dashboard.value?.refresh();
-  if(board.value&&!database.value&&!batchOpen.value&&!home.value)revision.value++;
-});
-const standardArea=computed(()=>!adminOpen.value&&!home.value&&!database.value);
-watch(()=>[session.canRequest,session.canReview],()=>{
-  if(!session.token||busy.value||home.value||database.value)return;
-  if((view.value==='requests'&&!session.canRequest)||(view.value==='pending'&&!session.canReview)){
-    desk.value=undefined;enterHome();
-  }
+  if(home&&pageActive.value)dashboard.value?.refresh();
+  if(props.page==="requests"||props.page==="pending")revision.value++;
 });
 const edit = computed(
   () => writer.value && view.value === "requests" && form.value.statusCd === "TEMP" && (!form.value.reqId||session.requestDivisions.includes(form.value.stdDivCd)),
@@ -428,6 +422,42 @@ function stageDeletions(){
     notify("삭제 신청 "+result.count+"건을 신청대기에 추가했습니다. 표준 신청에서 신청서를 작성하세요.");
   });
 }
+const showSummary = computed(() => view.value === "words" && !alias.value);
+const expandedKinds = ref(new Set<Kind>());
+const customColumns = computed<ColDef<Row>[]>(() =>
+  active(session.schemas[catalogKind.value]).map(f => ({
+    headerName: f.head, colId: "custom-" + f.id, minWidth: 130,
+    valueGetter: p => p.data?.detail.custom?.[f.id] ?? "",
+  })),
+);
+const showCustom = computed(() => view.value === "words" && customColumns.value.length > 0 &&
+  expandedKinds.value.has(catalogKind.value));
+function toggleCustomColumns() {
+  if (!customColumns.value.length) return;
+  anchor = null;
+  const key = catalogKind.value;
+  if (expandedKinds.value.has(key)) expandedKinds.value.delete(key);
+  else expandedKinds.value.add(key);
+}
+const customToggle: ColDef<Row> = {
+  colId:"customToggle", headerName:"", pinned:"right", lockPinned:true, lockPosition:"right",
+  width:36, minWidth:36, maxWidth:36, sortable:false, resizable:false, suppressMovable:true,
+  headerClass:"customToggleHeader", headerComponent:CustomColumnToggle,
+  headerComponentParams:{ expanded:()=>showCustom.value, available:()=>!!customColumns.value.length, toggle:toggleCustomColumns },
+  suppressHeaderKeyboardEvent:({event})=>{
+    if(event.key!=="Enter" && event.key!==" ")return false;
+    event.preventDefault();
+    toggleCustomColumns();
+    return true;
+  },
+};
+function revealCustomColumns() {
+  if (!showCustom.value) return;
+  requestAnimationFrame(()=>{
+    if (showCustom.value && gridApi && !gridApi.isDestroyed())
+      gridApi.ensureColumnVisible(customColumns.value[0].colId!, "start");
+  });
+}
 const columns = computed<ColDef<Row>[]>(
   () =>
     [
@@ -435,6 +465,7 @@ const columns = computed<ColDef<Row>[]>(
       {
         headerName: "표준구분",
         field: "stdDivCd",
+        pinned: showCustom.value ? "left" : null,
         valueFormatter: (p) => divisions.value[p.value],
         minWidth: 112,
       },
@@ -449,8 +480,9 @@ const columns = computed<ColDef<Row>[]>(
           ]
         : []),
       {
-        headerName: target.value === "WORD" ? "단어명" : target.value === "TERM" ? "용어명" : "항목명",
+        headerName: target.value && target.value!=="CODE" ? kinds[target.value]+"명" : "항목명",
         field: "wordNm",
+        pinned: showCustom.value ? "left" : null,
         cellClass: "strong",
         flex: 1.3,
       },
@@ -474,10 +506,6 @@ const columns = computed<ColDef<Row>[]>(
               cellRenderer: ({ value }: { value: string }) =>
                 value === "Y" ? '<span class="classifierBadge">분류</span>' : "",
             }] : []),
-            ...active(session.schemas[catalogKind.value]).map(f=>({
-              headerName:f.head,colId:"custom-"+f.id,minWidth:130,
-              valueGetter:(p:{data?:Row})=>p.data?.detail.custom?.[f.id]||"",
-            })),
           ]
         : [
             {
@@ -490,12 +518,12 @@ const columns = computed<ColDef<Row>[]>(
               headerName: "신청상태",
               colId: "statusCd",
               valueGetter: (p: any) => p.data?.staged ? "STAGED" : p.data?.statusCd,
-              valueFormatter: (p: any) => states[p.value],
+              valueFormatter: (p: any) => statusLabel(p.value),
               minWidth: 112,
               cellRenderer: (p: any) => {
                 const el = document.createElement("span");
                 el.className = "status " + p.value;
-                el.textContent = states[p.value];
+                el.textContent = statusLabel(p.value);
                 return el;
               },
             },
@@ -506,13 +534,15 @@ const columns = computed<ColDef<Row>[]>(
         minWidth: 144,
         valueFormatter: (p) => date(p.value),
       },
+      ...(showCustom.value ? customColumns.value : []),
+      ...(view.value === "words" ? [customToggle] : []),
     ] as ColDef<Row>[],
 );
 let timer: number;
 let anchor: { row: number; col: number } | null = null;
 let gridApi: GridApi<Row> | undefined;
 function selectCell(e: CellClickedEvent<Row>) {
-  if (busy.value || e.rowIndex === null) return;
+  if (busy.value || e.rowIndex === null || e.column.getColId()==="customToggle") return;
   if(deleting.value){
     if(e.data && !(e.event?.target instanceof HTMLInputElement))toggleDeletions([e.data]);
     return;
@@ -573,48 +603,23 @@ async function run(fn: () => Promise<void>) {
     busy.value = false;
   }
 }
-const generationOpen = ref(false);
-const generationPanel = ref<InstanceType<typeof GenerationDesk>>();
-function openGeneration() {
-  if (generationOpen.value || busy.value || !leave()) return;
-  reset("words");
-  board.value = true;
-  generationOpen.value = true;
-}
-const checkOpen = ref(false);
-function openCheck() {
-  if (checkOpen.value || busy.value || !leave()) return;
-  reset("words");
-  board.value=true;
-  checkOpen.value=true;
-}
-const batchOpen = ref(false);
-const batchPanel = ref<InstanceType<typeof WordBatch>>();
-function openBatch() {
-  if (batchOpen.value && adminOpen.value){
-    if(adminPanel.value?.leave())adminOpen.value=false;
-    return;
-  }
-  if (batchOpen.value || !leave()) return;
-  run(async()=>{
-    session.schemas=await session.call("custom-fields/STANDARD");
-    reset("requests");
-    board.value = true;
-    batchOpen.value = true;
-  });
-}
+const generationOpen=props.page==="generation";
+const generationPanel=ref<InstanceType<typeof GenerationDesk>>();
+const checkOpen=props.page==="check";
+const batchOpen=props.page==="batch";
+const batchPanel=ref<InstanceType<typeof WordBatch>>();
 function staged(id: string) {
   desk.value = { review: false, id };
 }
 function leave() {
-  if(adminOpen.value&&adminPanel.value&&!adminPanel.value.leave())return false;
-  if (generationOpen.value) return generationPanel.value?.leave() ?? true;
-  if (database.value) return dbDesk.value?.canLeave() ?? true;
-  if (batchOpen.value) return batchPanel.value?.leave() ?? true;
+  if(adminOpen)return adminPanel.value?.leave()??true;
+  if(generationOpen)return generationPanel.value?.leave()??true;
+  if(database)return dbDesk.value?.canLeave()??true;
+  if(batchOpen)return batchPanel.value?.leave()??true;
   return !dirty.value || window.confirm("저장하지 않은 변경사항을 버릴까요?");
 }
 function choose(r?: Row) {
-  document.querySelector(".detail .body")?.scrollTo(0, 0);
+  mainArea.value?.querySelector(".detail .body")?.scrollTo(0, 0);
   anchor = null;
   errors.value = {};
   selected.value = r?.reqId || "";
@@ -628,12 +633,16 @@ function choose(r?: Row) {
 }
 function params() {
   return new URLSearchParams({
-    keyword: query.value.trim(),
+    keyword: view.value==="words" ? criteria.value.keyword : query.value.trim(),
+    ...(view.value==="words" ? {
+      searchField:criteria.value.field,
+      conditions:criteria.value.rules.length ? JSON.stringify(criteria.value.rules) : "",
+    } : {}),
     initial: initial.value,
     targetTypeCd: target.value.trim(),
     groupFilter: group.value,
     stdDivCd: session.standard,
-    statusCd: view.value === "words" ? "" : filter.value,
+    statusCd: view.value === "requests" ? filter.value || "ACTIVE_ITEMS" : "",
   });
 }
 let listVersion = 0;
@@ -669,7 +678,7 @@ function changeListDivision(e: Event) {
 watch(
   () => session.standard,
   () => {
-    if (!session.token || board.value || busy.value || desk.value) return;
+    if (!session.token || board.value || busy.value || desk.value || !["words","editor","pending"].includes(props.page)) return;
     page.value = 0;
     const keep = dirty.value || (edit.value && !selected.value);
     if (keep && !dirty.value && !selected.value)
@@ -685,11 +694,15 @@ function search(n = 0) {
       await load();
     });
 }
-const board = ref(false),
+const board = ref(props.page==="requests"||props.page==="pending"),
   revision = ref(0),
-  preferred = ref<number | string>();
+  preferred = ref<number | string | undefined>(props.initial?.preferred);
 const editingDraft = ref<string>();
 function showBoard(id?: number | string) {
+  if(props.page==="editor"){
+    emit("navigate","requests",id?{preferred:id}:undefined);
+    return;
+  }
   editingDraft.value = undefined;
   if (!leave()) return;
   dirty.value = false;
@@ -697,25 +710,17 @@ function showBoard(id?: number | string) {
   board.value = true;
   revision.value++;
 }
-function work(create = false) {
+function work() {
   board.value = false;
   gridApi = undefined;
   reset(view.value);
   run(async () => {
     await load();
-    if (create) choose();
   });
 }
 function reset(v: View) {
   stopDeletion();
-  resetInitials();
-  home.value = false;
-  database.value=undefined;
-  initialStatus.value = "";
-  adminOpen.value=false;
-  generationOpen.value = false;
-  checkOpen.value = false;
-  batchOpen.value = false;
+  resetCatalogSearch();
   editingDraft.value = undefined;
   if (v === "words" && target.value === "") target.value = "WORD";
   if (v === "pending") target.value = "";
@@ -728,37 +733,6 @@ function reset(v: View) {
   total.value = 0;
   choose();
 }
-function open(v: View, status = "", category?: Kind) {
-  if (leave())
-    run(async () => {
-      session.schemas=await session.call("custom-fields/STANDARD");
-      if(category) target.value = category;
-      reset(v);
-      initialStatus.value = status;
-      board.value = v !== "words";
-      preferred.value = undefined;
-      revision.value++;
-      if (!board.value) await load();
-    });
-}
-function goHome() {
-  if (!busy.value && leave()) enterHome();
-}
-function enterHome() {
-  target.value = "";
-  reset("requests");
-  board.value = true;
-  preferred.value = undefined;
-  home.value = true;
-  dashboard.value?.refresh();
-}
-function login(role: string, pass?: string) {
-  if (leave())
-    run(async () => {
-      await session.login(role, pass);
-      enterHome();
-    });
-}
 const desk = ref<{ review: boolean; id?: number | string; itemIds?:string[] }>();
 function openDesk(id?: number | string,itemIds?:string[]) {
   if (!leave()) return;
@@ -770,7 +744,11 @@ function openDesk(id?: number | string,itemIds?:string[]) {
   };
 }
 function editLine(row: Row, draft?: string) {
-  if (batchOpen.value && !leave()) return;
+  if(props.page!=="editor" && props.page!=="pending"){
+    desk.value=undefined;
+    emit("navigate","editor",{row,draft});
+    return;
+  }
   const review = view.value === "pending";
   board.value = false;
   desk.value = undefined;
@@ -784,6 +762,10 @@ function editLine(row: Row, draft?: string) {
   });
 }
 function start(type = "NEW", retry = false) {
+  if(props.page==="words"){
+    emit("navigate","editor",{row:{...form.value},operation:type,category:catalogKind.value});
+    return;
+  }
   if (!leave()) return;
   if (
     type !== "NEW" &&
@@ -829,7 +811,7 @@ watch(
     edit.value,
   ],
   () => {
-    if (session.token && !home.value) catalog().catch((e) => (error.value = e.message));
+    if (session.token && ["words","editor","pending"].includes(props.page)) catalog().catch((e) => (error.value = e.message));
   },
 );
 watch(
@@ -928,7 +910,13 @@ function save(state: string) {
     page.value = 0;
     if (target.value !== "") target.value = kind.value;
     group.value = "";
-    await load(result.reqId);
+    if (state === "APPLIED") {
+      // The queue lives on the sheet board. Keep the just-added item editable in the detail pane.
+      await load(undefined, true);
+      choose({...result, staged: true});
+    } else {
+      await load(result.reqId);
+    }
     await catalog();
     notify(
       state === "TEMP" ? "임시저장했습니다." : f.staged ? "신청서 항목을 수정했습니다." : "신청대기에 추가했습니다.",
@@ -1047,56 +1035,48 @@ function download() {
     setTimeout(() => URL.revokeObjectURL(a.href), 10000);
   });
 }
-onMounted(async () => {
-  try {
-    session.local = (await (await fetch("/api/v1/mode")).json()).data;
-    if (session.local && !new URLSearchParams(location.search).has("login")) await login("writer");
-  } catch {
-    error.value = "서버 연결을 확인하세요.";
-  } finally {
-    initialized.value = true;
+function activate(destination?:Destination){
+  if(home){dashboard.value?.refresh();return;}
+  if(database&&destination?.system){dbDesk.value?.open(false,destination.system);return;}
+  if(props.page==="editor"&&destination?.row){
+    if(!destination.operation){editLine(destination.row,destination.draft);return;}
+    target.value=destination.category??"";
+    reset("requests");
+    const original=destination.row,type=destination.operation;
+    run(async()=>{
+      await load();
+      if(type==="NEW")choose();
+      else choose({...original,applyType:type,reqId:undefined,statusCd:"TEMP",baseId:original.reqId,
+        rejectReason:undefined,processedDtm:undefined,applyDtm:undefined});
+      if(type==="DELETE"){await getImpact();tab.value="변경영향";}
+    });
+    return;
   }
+  if(props.page==="words"&&destination?.category){changeTarget(destination.category);return;}
+  if(board.value){
+    if(destination?.status!==undefined)boardPanel.value?.filterStatus(destination.status);
+    preferred.value=destination?.preferred;
+    revision.value++;
+  }
+}
+onMounted(()=>{
+  const working=()=>Boolean(busy.value || dbDesk.value?.busy || adminPanel.value?.pending ||
+    batchPanel.value?.busy || generationPanel.value?.busy);
+  emit("register",{busy:working,leave:()=>!working()&&leave(),activate,
+    databaseContext:database?()=>dbDesk.value?.context():undefined});
+  if(props.page==="editor"&&props.initial?.row){activate(props.initial);return;}
+  if(props.page==="words"||props.page==="editor")run(async()=>{
+    await load();
+    if(props.page==="editor")choose();
+  });
 });
+onActivated(()=>{pageActive.value=true;});
+onDeactivated(()=>{pageActive.value=false;});
+onUnmounted(()=>clearTimeout(timer));
 </script>
 
 <template>
-  <AimLogin v-if="initialized && !session.token" :busy="busy" :error="error" :local="session.local" @login="login" />
   <template v-if="session.token && session.role">
-    <header class="compactNav">
-      <div class="brand">
-        <img src="/aim.svg" alt="" width="32" height="32" title="Ai MetaData Management System" />AiM
-      </div>
-      <nav>
-        <button :class="{active: home && !adminOpen}" @click="goHome">
-          <LayoutDashboard />대시보드
-        </button>
-        <button :class="{active:standardArea}" @click="!standardArea && open('words')"><BookOpen/>표준사전관리</button>
-        <button :class="{active:database && !adminOpen}" @click="(!database || adminOpen) && openDatabase()"><Database/>데이터베이스관리</button>
-        <button disabled title="준비 중"><Boxes/>모델관리</button>
-        <button disabled title="준비 중"><GitBranch/>흐름관리</button>
-        <button disabled title="준비 중"><ShieldCheck/>품질관리</button>
-        <button v-if="session.canAdmin" :disabled="busy" :class="{ active:adminOpen }" @click="adminOpen=true"><Settings/>관리자</button>
-      </nav>
-      <span class="dev">{{ session.local ? "개발 환경" : session.dept }}</span>
-      <WorkspaceTools ref="tools" :key="session.token" :busy="busy" @switch="login" @logout="logout" @read="dashboard?.refresh()" />
-      <button
-        v-if="session.local && session.role!=='admin'"
-        :disabled="busy"
-        class="role"
-        @click="login(writer ? 'reviewer' : 'writer')"
-      >
-        <UserRound />{{ writer ? "신청자" : "결재자"
-        }}<span>{{ writer ? "결재자" : "신청자" }}로 전환</span>
-      </button>
-    </header>
-    <div v-if="standardArea" class="workNav" aria-label="표준사전관리 하위 메뉴">
-      <button :class="{on:view==='words'&&!checkOpen&&!generationOpen}" @click="open('words')"><BookOpen/>표준 조회</button>
-      <button v-if="writer" :class="{on:view==='requests'&&!batchOpen}" @click="open('requests')"><FilePenLine/>표준 신청</button>
-      <button v-if="writer" :class="{on:batchOpen}" @click="openBatch"><Table2/>표준 일괄작업</button>
-      <button :class="{on:checkOpen}" @click="openCheck"><ListChecks/>표준 점검</button>
-      <button v-if="writer" :class="{on:generationOpen}" @click="openGeneration"><WandSparkles/>표준 자동생성</button>
-      <button v-if="session.canReview" :class="{on:view==='pending'}" @click="open('pending')"><ListChecks/>결재 대기</button>
-    </div>
     <SheetDesk
       v-if="desk"
       :review="desk.review"
@@ -1106,15 +1086,18 @@ onMounted(async () => {
       @changed="!batchOpen && showBoard($event)"
       @edit="editLine"
     />
-    <AdminWorkspace v-if="adminOpen && session.canAdmin" ref="adminPanel" @back="adminOpen=false"/>
-    <main v-show="!adminOpen" :aria-busy="busy" :inert="busy || adminOpen">
-      <Dashboard v-if="home" ref="dashboard" :key="session.token"
-        @standard="open('words','',$event)" @requests="open('requests',$event)"
-        @pending="open('pending')" @inbox="tools?.showInbox()"
-        @schemas="openDatabase($event)" @sync="openDatabase(undefined,true)" @batch="openBatch" />
-      <DatabaseDesk v-else-if="database" embedded inventory ref="dbDesk" :key="session.token+session.canAdmin+(session.canAdmin?'':session.accessVersion)" :initial-system="database.system" :initial-history="database.history" />
-      <GenerationDesk v-else-if="generationOpen" ref="generationPanel" :key="session.token" />
-      <StandardCheck v-else-if="checkOpen" :active="!adminOpen" />
+    <AdminWorkspace v-if="adminOpen && session.canAdmin" ref="adminPanel" :initial-tab="props.page.slice(6)"
+      @navigate="emit('navigate',`admin:${$event}`)" @back="emit('back')"/>
+    <main v-else ref="mainArea" :aria-busy="busy" :inert="busy">
+      <Dashboard v-if="home" ref="dashboard"
+        @standard="emit('navigate','words',{category:$event})" @requests="emit('navigate','requests',{status:$event})"
+        @pending="emit('navigate','pending')" @inbox="emit('inbox')"
+        @schemas="emit('navigate','db',{system:$event})" @sync="emit('navigate','sync')" @batch="emit('navigate','batch')" />
+      <DatabaseDesk v-else-if="database" embedded inventory ref="dbDesk" :key="session.canAdmin?'admin':session.accessVersion"
+        :initial-system="props.initial?.system" :initial-history="props.page==='sync'" :initial-family="family"
+        :initial-id="props.initial?.databaseId" :initial-scope="props.initial?.scope" />
+      <GenerationDesk v-else-if="generationOpen" ref="generationPanel" />
+      <StandardCheck v-else-if="checkOpen" :active="true" />
       <WordBatch v-else-if="batchOpen" ref="batchPanel" @staged="staged" />
       <SheetBoard
         v-else-if="board"
@@ -1122,9 +1105,9 @@ onMounted(async () => {
         :review="view === 'pending'"
         :revision="revision"
         :initial="preferred"
-        :initial-status="initialStatus"
+        ref="boardPanel" :initial-status="props.initial?.status"
         @work="work()"
-        @create="work(true)"
+        @create="emit('navigate','editor')"
         @open="openDesk"
         @edit="editLine"
       />
@@ -1198,7 +1181,7 @@ onMounted(async () => {
                   class="primary"
                   @click="start()"
                 >
-                  <Plus />{{view==="requests"?"신청항목추가":"신규"}}
+                  <Plus />신규
                 </button>
                 <button v-if="canDeleteMany" class="multipleDelete" :disabled="!rows.length||busy" @click="deleting=true;anchor=null;msg=''">
                   <Trash2/>다중삭제
@@ -1219,12 +1202,23 @@ onMounted(async () => {
                 </button>
               </div>
             </div>
-            <form class="filters" @submit.prevent="search()">
+            <CatalogFilters v-if="view==='words'" :key="searchVersion" :kind="catalogKind" :applied="criteria"
+              :initial="initial" :group="group" :groups="filters" @apply="applyCriteria"
+              @reset="group=''; resetCatalogSearch(); search()">
+              <select :value="session.standard" aria-label="목록 필터" :title="divisions[session.standard] || '전체 표준구분'" @change="changeListDivision">
+                <option value="">전체 표준</option>
+                <option v-for="(label,code) in divisions" :value="code" :key="code">{{label}}</option>
+              </select>
+              <select v-if="target==='DOMAIN'||target==='CODE'" v-model="group" aria-label="그룹 필터"
+                :title="target==='DOMAIN'?'도메인그룹':'코드구분 및 유형'" @change="search()">
+                <option value="">{{ target==='DOMAIN' ? '도메인그룹' : '전체 유형' }}</option>
+                <option v-for="(label,key) in filters" :key="key" :value="key">{{label}}</option>
+              </select>
+            </CatalogFilters>
+            <form v-else class="filters" @submit.prevent="search()">
               <select
                 :value="session.standard"
-                :aria-label="
-                  view === 'words' ? '목록 필터' : '신청 목록 표준구분'
-                "
+                aria-label="신청 목록 표준구분"
                 @change="changeListDivision"
               >
                 <option value="">전체 표준구분</option>
@@ -1239,7 +1233,7 @@ onMounted(async () => {
                 @change="search()"
               >
                 <option value="">전체 신청상태</option>
-                <option v-for="(label, code) in states" :value="code === 'TEMP' ? 'SAVED' : code">
+                <option v-for="(label, code) in itemFilters" :key="code" :value="code">
                   {{ label }}
                 </option>
               </select>
@@ -1267,7 +1261,7 @@ onMounted(async () => {
                   query = '';
                   filter = '';
                   group = '';
-                  resetInitials();
+                  resetCatalogSearch();
                   search();
                 "
               >
@@ -1280,6 +1274,7 @@ onMounted(async () => {
               :columnDefs="columns"
               :rowData="rows"
               :defaultColDef="{
+                cellRenderer: renderer,
                 flex: 1,
                 minWidth: 95,
                 sortable: true,
@@ -1293,6 +1288,7 @@ onMounted(async () => {
               :ensureDomOrder="true"
               :localeText="{ noRowsToShow: '조회된 데이터가 없습니다.' }"
               @grid-ready="gridApi = $event.api"
+              @new-columns-loaded="revealCustomColumns"
               @sort-changed="anchor = null"
               @cell-clicked="selectCell"
             />
@@ -1553,7 +1549,7 @@ onMounted(async () => {
                 "
                 @change="dirty = true"
               >
-                <div class="meta">
+                <div v-if="!showSummary" class="meta">
                   <label
                     >표준구분<select
                       aria-label="신청 항목 표준구분"
@@ -1602,7 +1598,12 @@ onMounted(async () => {
                     </select></label
                   >
                 </div>
-                <EntryFields ref="entryFields" :form="form" :items="items" :editable="editable" :errors="errors"
+                <template v-if="showSummary">
+                  <CatalogSummary :form="form" :items="items" />
+                  <AttributesForm :form="form" :items="items" :editable="false" :errors="errors"
+                    :physical-lookup="kind === 'CODE' || kind === 'DOMAIN'" @error="error=$event"/>
+                </template>
+                <EntryFields v-else ref="entryFields" :form="form" :items="items" :editable="editable" :errors="errors"
                   v-model:name-checked="nameChecked" :splitting="termSplit?.busy" @split="termSplit?.split()" @verify="verifyName()"
                   @changed="dirty=true" @error="error=$event">
                   <TermSplit v-if="editable && kind==='TERM'" ref="termSplit" :items="items" :form="form"
@@ -1635,7 +1636,7 @@ onMounted(async () => {
                   <dt>신청상태</dt>
                   <dd>
                     <span v-if="selected" :class="['status', form.staged ? 'STAGED' : form.statusCd]">{{
-                      states[form.staged ? "STAGED" : form.statusCd]
+                      statusLabel(form.staged ? "STAGED" : form.statusCd)
                     }}</span><span v-else>작성 중</span>
                     <small v-if="form.staged"> 신청서 제출 후 결재가 시작됩니다.</small>
                   </dd>
