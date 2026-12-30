@@ -9,7 +9,7 @@ type Preset=Criteria & {group:string;initial:string};
 const props=defineProps<{kind:Kind; applied:Criteria; group:string; initial:string; groups:Record<string,string>}>();
 const emit=defineEmits<{apply:[value:Preset];reset:[]}>();
 const session=useSession();
-const fields=computed(()=>searchFields(props.kind,session.schemas[props.kind]));
+const fields=computed(()=>searchFields(props.kind,session.schemas[props.kind],session.groupsFor(session.standard)));
 const field=(key:string)=>fields.value.find(f=>f.key===key);
 const main=ref(props.applied.field);
 const keyword=ref(props.applied.keyword);

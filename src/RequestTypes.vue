@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AdminSave from "./AdminSave.vue";
 import { computed, onMounted, ref } from "vue";
 import { Plus, Save, Workflow, Trash2 } from "lucide-vue-next";
 import { useSession } from "./session";
@@ -165,13 +166,10 @@ onMounted(() => refresh());
     <div>
       <div class="row">
         <h3>신청유형과 신청 항목</h3>
-        <button
+        <AdminSave label="유형 저장"
           class="primary end"
           :disabled="!dirty || !form.code || !form.name.trim()"
-          @click="refresh('save')"
-        >
-          <Save />유형 저장
-        </button>
+          @click="refresh('save')"><Save /></AdminSave>
       </div>
       <p role="alert" v-if="error">{{ error }}</p>
       <p role="status" v-if="message">{{ message }}</p>
@@ -199,7 +197,7 @@ onMounted(() => refresh());
       </div>
       <h3><Workflow />선택 결재라인</h3>
       <p>
-        표준구분별로 신청자가 선택할 결재라인을 게시합니다. 결재선 메뉴에서
+        표준사전별로 신청자가 선택할 결재라인을 게시합니다. 결재선 메뉴에서
         저장한 설계를 복사하거나 권한별 기본 구성을 사용할 수 있습니다.
       </p>
       <p>
@@ -209,7 +207,7 @@ onMounted(() => refresh());
       <div class="row">
         <select
           v-model="div"
-          aria-label="결재라인 표준구분"
+          aria-label="결재라인 표준사전"
           @change="source = ''"
         >
           <option v-for="(v, k) in session.divisions" :value="k">

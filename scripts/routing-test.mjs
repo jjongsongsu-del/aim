@@ -64,7 +64,7 @@ export async function testRouting(
     await click("관리자");
     await click("신청유형 관리");
     await p.locator(".typeList button").filter({ hasText: "업무신청" }).click();
-    await p.getByLabel("결재라인 표준구분").selectOption("INFO");
+    await p.getByLabel("결재라인 표준사전").selectOption("INFO");
     await p.getByLabel("결재라인 원본").selectOption("review");
     await p.getByLabel("결재라인 이름").fill("검토 후 승인");
     await click("결재라인 게시");

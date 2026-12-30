@@ -171,6 +171,7 @@ class WordBatchApi {
         var errors=new TreeMap<Integer,String>();
         var ids=new ArrayList<UUID>();
         var seen=new LinkedHashMap<Integer,Word>();
+        var multiple=new HashMap<String,Boolean>();
         Catalog catalog=other!=null?other.catalog:batch.rows.stream().anyMatch(l->"DELETE".equals(l.applyType))?new Catalog(db.catalog(div)):null;
         for(int i=0;i<batch.rows.size();i++){
             try{
@@ -192,6 +193,9 @@ class WordBatchApi {
                     check(!w.wordId().equals(prior.wordId()),conflict+"같은 항목을 두 번 처리할 수 없습니다.");
                     boolean sameName=w.wordNm().equals(prior.wordNm());
                     if(other!=null){
+                        if(sameName&&kind.equals("DOMAIN")&&Objects.equals(w.detail().groupNm,prior.detail().groupNm)
+                            &&!w.detail().format(w.wordNm()).equals(prior.detail().format(prior.wordNm()))
+                            &&multiple.computeIfAbsent(w.detail().groupNm,group->flow.isGroupDomain(div,group)))continue;
                         check(!sameName,conflict+"이름이 중복됩니다.");
                         check(w.engAbbrNm().isEmpty()||!w.engAbbrNm().equals(prior.engAbbrNm()),conflict+"영문약어명이 중복됩니다.");
                         continue;

@@ -49,6 +49,10 @@ interface WordMapper {
     List<Word> list(String view,String user,String id,String div,String status,String target,String groupFilter,String category,String initial,CatalogSearch.Query search,int size,long offset);
     @SelectProvider(type=CatalogSearch.class,method="count")
     long count(String view,String user,String id,String div,String status,String target,String groupFilter,String category,String initial,CatalogSearch.Query search);
+    // Integrated search opens the unfiltered dictionary directly at a specific information type.
+    @Select("SELECT coalesce(max(pos)-1,0)/#{size} FROM ("+CatalogSearch.DOMAIN_RANK+
+        " WHERE current_yn AND target_cd='DOMAIN' AND (#{div}='' OR std_div_cd=#{div})) r WHERE domain_req::text=#{focus}")
+    int domainPage(String div,String focus,int size);
     @Select(SELECT+" WHERE WORD_ID=CAST(#{id} AS uuid) AND CURRENT_YN")
     Word current(String id);
     @Select(SELECT+" WHERE APPLICANT=#{user} AND STATUS_CD='TEMP' ORDER BY APPLY_DTM DESC")
@@ -69,6 +73,17 @@ interface WordMapper {
         AND (WORD_NM=#{name} OR (TARGET_CD=#{target} AND #{abbr}!='' AND ENG_ABBR_NM=#{abbr})) LIMIT 1
         """)
     Word duplicate(String div,String name,String abbr,String exclude,String namespace,String target);
+    @Select(SELECT+"""
+        WHERE namespace_cd='DOMAIN' AND std_div_cd=#{div} AND (current_yn OR status_cd IN ('APPLIED','IN_REVIEW'))
+        AND word_id::text<>#{exclude}
+        AND (word_nm=#{name} OR (target_cd='DOMAIN' AND #{abbr}!='' AND eng_abbr_nm=#{abbr}))
+        AND NOT (target_cd='DOMAIN' AND word_nm=#{actualName} AND detail->>'groupNm'=#{group}
+          AND mdm_domain_info(detail)<>mdm_domain_info(#{attrs}::jsonb)
+          AND EXISTS(SELECT FROM "TBED7100" JOIN "TBST_DIVISION_DOMN_GRP" USING("DOMN_GRP_ID")
+            WHERE "STD_DIV_CD"=#{div} AND "DOMN_GRP_NM"=#{group} AND "DOMN_GRP_TYPE_CD"='GROUP'))
+        ORDER BY current_yn,apply_dtm DESC LIMIT 1
+        """)
+    Word domainConflict(String div,String name,String abbr,String exclude,String actualName,String group,String attrs);
     @Select(SELECT+"""
         WHERE NAMESPACE_CD='WORD' AND STD_DIV_CD=#{div} AND (CURRENT_YN OR STATUS_CD IN ('APPLIED','IN_REVIEW'))
         AND WORD_ID::text != #{exclude}

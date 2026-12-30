@@ -28,7 +28,11 @@ function domainFor(name:string, path:Part[], domains:Entry[]) {
 export function useBatchTerms(division:Ref<string>,reset:(row:Line)=>void){
   const session=useSession();
   const words=shallowRef<Index>(new Map()), domains=shallowRef<Entry[]>([]);
-  const domainNames=computed(()=>domains.value.map(d=>d.wordNm));
+  const domainNames=computed(()=>{
+    const counts=new Map<string,number>();
+    for(const d of domains.value)counts.set(d.wordNm,(counts.get(d.wordNm)||0)+1);
+    return domains.value.map(d=>counts.get(d.wordNm)!>1?d.detail.infoType:d.wordNm);
+  });
   function chooseTerm(row:Line, index:number){
     const result=row.split!;
     const path=result.paths[index];

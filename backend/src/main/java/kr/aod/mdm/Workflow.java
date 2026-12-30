@@ -61,6 +61,7 @@ class Workflow {
         var reviews=sql.queryForList("SELECT code FROM tbst_division WHERE mdm_allowed(?,'STANDARD_REVIEW',code) ORDER BY code",String.class,login);
         return Map.of("accessVersion",sql.queryForObject("SELECT coalesce(max(id),0) FROM mdm_access_change",Long.class),"canAdmin",canAdmin(u),"canReview",!reviews.isEmpty(),"canRequest",!requests.isEmpty(),
             "requestDivisions",requests,"reviewDivisions",reviews,
+            "dictionaryVersion",sql.queryForObject("SELECT revision FROM mdm_dictionary_version",Long.class),
             "roles",sql.queryForList("SELECT DISTINCT name FROM mdm_assignment JOIN mdm_role ON role_id=code WHERE login=? ORDER BY name",String.class,login),
             "canCollect",sql.queryForObject("SELECT EXISTS(SELECT FROM mdm_database WHERE retired_at IS NULL AND mdm_allowed(?,'SCHEMA_COLLECT','',system_id::text,id::text,environment))",Boolean.class,login));
     }
@@ -73,6 +74,7 @@ class Workflow {
         var user=sql.queryForMap("SELECT login,display_nm AS name,dept,role_cd AS role FROM tbst_person WHERE login=?",u.getName());
         user.put("local",local);user.putAll(rights(u));
         user.put("divisions",sql.queryForList("SELECT code,label FROM tbst_division ORDER BY CASE WHEN code='INST' THEN 0 ELSE 1 END,code"));
+        DomainGroupApi.addSettings(sql,user);
         return ok(user);
     }
     @GetMapping("/notices")
@@ -242,12 +244,25 @@ class Workflow {
         return ok(sql.update("INSERT INTO tbst_route VALUES (?,?,?,?,?) ON CONFLICT(div,kind) DO UPDATE SET template=excluded.template, stages=excluded.stages, majority=excluded.majority",
             route.div,route.kind,trim(route.template),route.stages,route.majority));
     }
-    @PostMapping("/settings/division")
-    @Transactional
-    Object division(Principal u,@RequestBody Map<String,String> m){
-        require(u,"admin");
-        check(trim(m.get("code")).matches("[A-Z][A-Z0-9_]{0,7}")&&trim(m.get("label")).length()<=60&&!trim(m.get("label")).isEmpty(),"구분 코드와 명칭을 확인하세요.");
-        return ok(sql.update("INSERT INTO tbst_division VALUES(?,?) ON CONFLICT(code) DO UPDATE SET label=excluded.label",m.get("code"),trim(m.get("label"))));
+    boolean isGroupDomain(String div,String name){
+        return sql.queryForObject("""
+            SELECT EXISTS(SELECT FROM "TBED7100" JOIN "TBST_DIVISION_DOMN_GRP" USING("DOMN_GRP_ID")
+                WHERE "STD_DIV_CD"=? AND "DOMN_GRP_NM"=? AND "DOMN_GRP_TYPE_CD"='GROUP')
+            """,Boolean.class,div,name);
+    }
+    void requireDomainGroup(String code,String kind,Attributes detail){
+        var rows=sql.queryForList("""
+            SELECT g."DOMN_TYPE_CD" AS subtype,g."RULE_CN"->>'category' AS category
+            FROM "TBST_DIVISION_DOMN_GRP" m JOIN "TBED7100" g USING ("DOMN_GRP_ID")
+            WHERE m."STD_DIV_CD"=? AND g."DOMN_GRP_NM"=? FOR SHARE OF g
+            """,code,detail.groupNm);
+        check(!rows.isEmpty(),"해당 표준사전에 연결된 도메인그룹을 선택하세요.");
+        if(kind.equals("CODE")){
+            var group=rows.getFirst();
+            check("CODE".equals(group.get("subtype")),"코드형 도메인그룹을 선택하세요.");
+            Object category=group.get("category");
+            check(category==null||"ANY".equals(category)||category.equals(detail.category),"도메인그룹의 코드구분을 확인하세요.");
+        }
     }
     @PostMapping("/settings/source")
     @Transactional

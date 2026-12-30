@@ -8,8 +8,9 @@ const session = useSession();
 const kind = computed(() => props.form.targetTypeCd);
 const d = computed(() => props.form.detail);
 const physical = computed(() => kind.value === "DOMAIN" || kind.value === "CODE");
-const nameLabel = computed(() => kind.value === "WORD" ? "단어명" : kind.value === "TERM" ? "용어명" : "도메인명");
+const alias = computed(() => kind.value === "FORBIDDEN" || kind.value === "SYNONYM");
 const byId = (id: string) => props.items.find(item => item.wordId === id);
+const parentWord = computed(() => d.value.parentId ? byId(d.value.parentId) : undefined);
 const domain = computed(() => byId(d.value.domainId));
 const domainName = computed(() => domain.value?.detail.infoType || domain.value?.wordNm || (d.value.domainId ? "만료" : "–"));
 const domainType = computed(() => {
@@ -36,10 +37,10 @@ const flags = {
 <template>
   <div class="catalogSummary" :data-kind="kind">
     <div class="subtitle">{{ kinds[kind] }} 정보</div>
-    <div class="fields" :class="{triple:kind==='CODE'}">
+    <div class="fields">
       <label>표준구분<input id="standardDivision" readonly :value="session.divisions[form.stdDivCd] || form.stdDivCd" /></label>
       <label v-if="physical">도메인그룹<input id="groupNm" readonly :value="d.groupNm" /></label>
-      <label v-if="kind!=='DOMAIN'">{{ nameLabel }}<input id="wordNm" readonly :value="form.wordNm" :title="form.wordNm" /></label>
+      <label v-else>{{ kinds[kind] }}명<input id="wordNm" readonly :value="form.wordNm" :title="form.wordNm" /></label>
     </div>
     <div v-if="kind==='TERM'" class="fields">
       <label>도메인<input id="termDomain" readonly :value="domainName" :title="domainName" /></label>
@@ -48,23 +49,14 @@ const flags = {
         허용 분류어 · {{ domain.detail.classifiers.map(id=>byId(id)?.wordNm || "만료").join(", ") }}
       </div>
     </div>
-    <div v-if="kind==='DOMAIN'" class="fields">
+    <div v-if="physical" class="fields">
       <label>도메인명<input id="wordNm" readonly :value="form.wordNm" :title="form.wordNm" /></label>
-      <label>영문명<input id="engNm" readonly :value="form.engNm" :title="form.engNm" /></label>
+      <label>영문명<input id="engNm" readonly :value="form.engNm" :title="form.engNm" placeholder="–" /></label>
     </div>
     <div class="fields">
       <label>영문약어명<input id="engAbbrNm" readonly :value="form.engAbbrNm" :title="form.engAbbrNm" /></label>
       <label v-if="physical">인포타입명<input id="infoType" readonly :value="infoType" :title="infoType" /></label>
       <label v-else>영문명<input id="engNm" readonly :value="form.engNm" :title="form.engNm" /></label>
-    </div>
-    <label v-if="kind!=='DOMAIN'" class="description">설명<textarea id="description" readonly :value="form.wordDesc"/></label>
-    <div v-if="kind==='WORD'" class="classifier" role="group" aria-label="분류어 여부">
-      분류어 여부
-      <div class="radios">
-        <label v-for="opt in ['Y','N']" :key="opt" class="radio">
-          <input type="radio" disabled :checked="form.classYn===opt" />{{ opt==='Y'?'예':'아니요' }}
-        </label>
-      </div>
     </div>
     <template v-if="physical">
       <div class="fields triple">
@@ -74,7 +66,21 @@ const flags = {
         <label>저장형식<input id="storage" readonly :value="d.storage" /></label>
         <label>표현형식<input id="display" readonly :value="d.display" /></label>
       </div>
-      <label v-if="kind==='DOMAIN'" class="description">설명<textarea id="description" readonly :value="form.wordDesc"/></label>
+    </template>
+    <label class="description">설명<textarea id="description" readonly :value="form.wordDesc"/></label>
+    <div v-if="alias" class="fields">
+      <label>대응 표준단어명<input id="parentWordNm" readonly :value="parentWord?.wordNm || (d.parentId ? '만료' : '–')" :title="parentWord?.wordNm" /></label>
+      <label>대응 표준단어 영문약어명<input id="parentEngAbbrNm" readonly :value="parentWord?.engAbbrNm || '–'" :title="parentWord?.engAbbrNm" /></label>
+    </div>
+    <div v-if="kind==='WORD'" class="classifier" role="group" aria-label="분류어 여부">
+      분류어 여부
+      <div class="radios">
+        <label v-for="opt in ['Y','N']" :key="opt" class="radio">
+          <input type="radio" disabled :checked="form.classYn===opt" />{{ opt==='Y'?'예':'아니요' }}
+        </label>
+      </div>
+    </div>
+    <template v-if="physical">
       <div class="flags">
         <label v-for="(label,key) in flags" :key="key" :title="label">
           <input type="checkbox" :aria-label="label" disabled :checked="d[key]" />

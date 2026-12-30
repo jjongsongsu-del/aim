@@ -52,6 +52,8 @@ final class CatalogBatch {
     private String reference(String id){
         Word w=catalog.entries.get(id);
         if(w==null)return "";
+        if(w.targetTypeCd().equals("DOMAIN")&&names.get(w.wordNm()).stream().filter(x->x.targetTypeCd().equals("DOMAIN")).count()>1)
+            return w.detail().format(w.wordNm());
         boolean ambiguous=w.targetTypeCd().equals("WORD")&&names.get(w.wordNm()).stream().filter(x->x.targetTypeCd().equals("WORD")).count()>1;
         return ambiguous?w.wordNm()+"["+w.engAbbrNm()+"]":w.wordNm();
     }
@@ -60,6 +62,10 @@ final class CatalogBatch {
     }
     private String id(String text,String... kinds){
         String name=text.strip(),abbr="";
+        if(kinds[0].equals("DOMAIN")&&name.contains(" ")){
+            for(var candidate:names.getOrDefault(name.substring(0,name.indexOf(' ')),List.of()))
+                if(candidate.targetTypeCd().equals("DOMAIN")&&name.equals(candidate.detail().format(candidate.wordNm())))return candidate.wordId();
+        }
         int left=name.lastIndexOf('[');
         if(left>0&&name.endsWith("]")&&kinds[0].equals("WORD")&&!names.containsKey(name)){
             abbr=name.substring(left+1,name.length()-1);
@@ -68,7 +74,7 @@ final class CatalogBatch {
         Word found=null;
         for(var w:names.getOrDefault(name,List.of())){
             if(!List.of(kinds).contains(w.targetTypeCd())||!abbr.isEmpty()&&!abbr.equals(w.engAbbrNm()))continue;
-            check(found==null,"동음이의어는 단어명[약어]로 구분하세요 · "+name);
+            check(found==null,(kinds[0].equals("DOMAIN")?"여러 도메인 중 인포타입명으로 지정하세요 · ":"동음이의어는 단어명[약어]로 구분하세요 · ")+name);
             found=w;
         }
         check(found!=null,"같은 표준구분에서 승인된 "+(kinds[0].equals("WORD")?"단어":kinds.length>1?"도메인 또는 코드":"코드")+"를 찾을 수 없습니다 · "+text);

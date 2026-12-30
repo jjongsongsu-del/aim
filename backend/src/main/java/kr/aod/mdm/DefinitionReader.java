@@ -6,10 +6,10 @@ import static kr.aod.mdm.WordApi.trim;
 
 // Read catalog information only. Never sample application data.
 final class DefinitionReader implements SchemaReader.DefinitionReader {
-    private final String system, database, vendor;
+    private final String system, database;
     private final Consumer<String[]> sink;
-    DefinitionReader(String system,String database,String vendor,Consumer<String[]> sink){
-        this.system=system;this.database=database;this.vendor=vendor;this.sink=sink;
+    DefinitionReader(String system,String database,Consumer<String[]> sink){
+        this.system=system;this.database=database;this.sink=sink;
     }
     private static final String PG="""
         SELECT pg_get_userbyid(c.relowner),c.relname,obj_description(c.oid,'pg_class'),a.attname,
@@ -58,14 +58,15 @@ final class DefinitionReader implements SchemaReader.DefinitionReader {
         LEFT JOIN sys.extended_properties m ON m.class=1 AND m.major_id=o.object_id AND m.minor_id=c.column_id AND m.name='MS_Description'
         WHERE s.name=? AND o.type IN ('U','V') ORDER BY o.name,c.column_id
         """;
-    @Override public void scan(Connection connection,String schema)throws SQLException{
-        String sql=switch(vendor){
+    @Override public void scan(Connection connection,String schema,String dialect)throws SQLException{
+        String sql=switch(dialect){
             case "PostgreSQL"->PG;
             case "Oracle","Tibero"->ORACLE;
             case "MySQL","MariaDB"->MYSQL;
             case "MSSQL"->MSSQL;
-            default->throw new SQLException("Unsupported database");
+            default->null;
         };
+        if(sql==null){jdbc(connection.getMetaData(),schema);return;}
         try(var statement=connection.prepareStatement(sql)){
             statement.setString(1,schema);
             statement.setFetchSize(500);
@@ -76,6 +77,36 @@ final class DefinitionReader implements SchemaReader.DefinitionReader {
                     for(int i=1;i<=10;i++)row[i+2]=trim(rs.getString(i));
                     row[8]=row[8].toUpperCase(java.util.Locale.ROOT);
                     sink.accept(row);
+                }
+            }
+        }
+    }
+    private static String pattern(DatabaseMetaData md,String value)throws SQLException{
+        String escape=md.getSearchStringEscape();
+        if(escape==null||escape.isEmpty())return value;
+        return value.replace(escape,escape+escape).replace("_",escape+"_").replace("%",escape+"%");
+    }
+    // For registered JDBC drivers without dedicated catalog SQL, use metadata only.
+    private void jdbc(DatabaseMetaData md,String schema)throws SQLException{
+        record Table(String catalog,String name,String comment){}
+        var tables=new java.util.ArrayList<Table>();
+        String scope=pattern(md,schema);
+        try(var rs=md.getTables(null,scope,"%",new String[]{"TABLE","BASE TABLE","VIEW"})){
+            while(rs.next())if(schema.equals(rs.getString("TABLE_SCHEM")))
+                tables.add(new Table(rs.getString("TABLE_CAT"),rs.getString("TABLE_NAME"),trim(rs.getString("REMARKS"))));
+        }
+        for(var t:tables){
+            var pk=new java.util.HashSet<String>();
+            try(var keys=md.getPrimaryKeys(t.catalog,schema,t.name)){
+                while(keys.next())pk.add(keys.getString("COLUMN_NAME"));
+            }catch(SQLFeatureNotSupportedException ignored){}
+            try(var cols=md.getColumns(t.catalog,scope,pattern(md,t.name),"%")){
+                while(cols.next()){
+                    if(!schema.equals(cols.getString("TABLE_SCHEM"))||!t.name.equals(cols.getString("TABLE_NAME")))continue;
+                    String name=cols.getString("COLUMN_NAME");
+                    sink.accept(new String[]{system,database,schema,schema,t.name,t.comment,name,trim(cols.getString("REMARKS")),
+                        trim(cols.getString("TYPE_NAME")).toUpperCase(java.util.Locale.ROOT),trim(cols.getString("COLUMN_SIZE")),
+                        trim(cols.getString("DECIMAL_DIGITS")),pk.contains(name)?"Y":"N",trim(cols.getString("ORDINAL_POSITION"))});
                 }
             }
         }

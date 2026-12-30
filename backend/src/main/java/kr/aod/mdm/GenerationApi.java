@@ -19,13 +19,15 @@ class GenerationApi {
     private final SchemaReader reader;
     private final MetadataApi meta;
     private final tools.jackson.databind.json.JsonMapper json;
-    GenerationApi(Workflow flow,JdbcTemplate sql,SchemaReader reader,MetadataApi meta,tools.jackson.databind.json.JsonMapper json){
+    private final ConnectionApi connections;
+    GenerationApi(Workflow flow,JdbcTemplate sql,SchemaReader reader,MetadataApi meta,tools.jackson.databind.json.JsonMapper json,ConnectionApi connections){
+        this.connections=connections;
         this.json=json;
         this.flow=flow;this.sql=sql;this.reader=reader;this.meta=meta;
     }
     record NewJob(String title,String method){}
-    record Config(String system,String label,String vendor,String host,int port,String database,
-                  String account,String password,List<String> schemas){}
+    record Config(String system,String label,String vendor,String host,Integer port,String database,
+                  String account,String password,List<String> schemas,UUID connection){}
     record State(long revision,int total,String method,boolean stale){}
     private static final String STALE="""
         (total>0 AND (
@@ -78,10 +80,30 @@ class GenerationApi {
         sql.update("DELETE FROM mdm_generation WHERE id=?",job);
         return ok(true);
     }
+    @GetMapping("/{job}/connections")
+    Object profiles(Principal u,@PathVariable UUID job){
+        check(access(u,job,null).method.equals("DB"),"DB연결 작업만 가능합니다.");
+        requireConnect(u);
+        return ok(Map.of("profiles",sql.queryForList("""
+            SELECT c.id,c.label,d.vendor,d.name AS driver,c.version
+            FROM mdm_db_connection c JOIN mdm_jdbc_driver d ON d.id=c.driver_id
+            WHERE d.id<>'aim-mongo' ORDER BY c.label
+            """),"systems",sql.queryForList("SELECT code,name FROM mdm_db_system ORDER BY name"),
+            "bindings",sql.queryForList("""
+            SELECT d.connection_id AS connection,s.name AS system,d.label
+            FROM mdm_database d JOIN mdm_db_system s ON s.id=d.system_id
+            WHERE d.retired_at IS NULL AND d.connection_id IS NOT NULL ORDER BY s.name,d.label
+            """)));
+    }
+    private ConnectionApi.Link profile(UUID id,boolean lock){
+        var link=connections.load(id,lock);
+        check(link.connector()!=null,"컬럼정의서 수집에는 JDBC 연결정보가 필요합니다.");
+        return link;
+    }
     private Source source(Config c,UUID id){
         for(String s:new String[]{c.system,c.label,c.database,c.host,c.account})
             check(!trim(s).isBlank()&&s.length()<=200,"시스템명, DB명, 접속 정보를 확인하세요.");
-        check(!trim(c.password).isEmpty(),"계정 비밀번호를 입력하세요.");
+        check(c.port!=null&&!trim(c.password).isEmpty(),"포트와 계정 비밀번호를 입력하세요.");
         check(c.vendor!=null&&Set.of("PostgreSQL","Oracle","Tibero","MySQL","MariaDB","MSSQL").contains(c.vendor),"DB 종류를 확인하세요.");
         return new Source(id,c.label.strip(),c.vendor,c.host.strip(),c.port,c.database.strip(),c.account.strip(),c.password);
     }
@@ -89,7 +111,9 @@ class GenerationApi {
     Object test(Principal u,@PathVariable UUID job,@RequestBody Config c){
         check(access(u,job,null).method.equals("DB"),"DB연결 작업만 가능합니다.");
         requireConnect(u);
-        return ok(reader.read(source(c,null),Set.of(),null));
+        if(c.connection==null)return ok(reader.read(source(c,null),Set.of(),null));
+        var link=profile(c.connection,false);
+        return ok(reader.read(link.source(),Set.of(),null,null,link.connector()));
     }
     private void resetColumns(UUID job){
         sql.update("DELETE FROM mdm_generation_column WHERE job=?",job);
@@ -100,14 +124,18 @@ class GenerationApi {
         check(access(u,job,revision).method.equals("DB"),"DB연결 작업만 가능합니다.");
         requireConnect(u);
         check(c.schemas!=null&&!c.schemas.isEmpty()&&c.schemas.stream().noneMatch(Objects::isNull),"스키마를 선택하세요.");
-        var s=source(c,UUID.randomUUID());
+        check(!trim(c.system).isEmpty()&&c.system.length()<=200&&!trim(c.label).isEmpty()&&c.label.length()<=200,"시스템명과 DB명을 확인하세요.");
+        UUID id=UUID.randomUUID();
+        var link=c.connection==null?null:profile(c.connection,true);
+        var s=link==null?source(c,id):link.source();
         var schemas=new TreeSet<>(c.schemas);
-        var probe=reader.read(s,schemas,null);
+        var probe=reader.read(s,schemas,null,null,link==null?null:link.connector());
         int n=sql.update("""
-            INSERT INTO mdm_generation_source(id,job,system_nm,db_nm,vendor,host,port,database_nm,account,secret,schemas,version)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(job,system_nm,db_nm) DO NOTHING
-            """,s.id(),job,c.system.strip(),s.label(),s.vendor(),s.host(),s.port(),s.database(),s.account(),
-            meta.secret(s.password(),s.id(),true),schemas.toArray(String[]::new),probe.version());
+            INSERT INTO mdm_generation_source(id,job,system_nm,db_nm,vendor,host,port,database_nm,account,secret,schemas,version,connection_id)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(job,system_nm,db_nm) DO NOTHING
+            """,id,job,c.system.strip(),c.label.strip(),s.vendor(),link==null?s.host():"",link==null?s.port():0,
+            link==null?s.database():"",link==null?s.account():"",link==null?meta.secret(s.password(),id,true):null,
+            schemas.toArray(String[]::new),probe.version(),c.connection);
         check(n==1,"같은 시스템에 이미 등록된 DB명입니다.");
         resetColumns(job);
         return update(job,0,false);
@@ -205,7 +233,7 @@ class GenerationApi {
         return update(job,state.total,false);
     }
 
-    record ConnectionInfo(String system,Source source,Set<String> schemas){}
+    record ConnectionInfo(UUID id,String system,String label,UUID connection,Source direct,Set<String> schemas){}
     @PostMapping("/{job}/collect")
     @Transactional
     Object collect(Principal u,@PathVariable UUID job,@RequestParam long revision){
@@ -213,9 +241,10 @@ class GenerationApi {
         requireConnect(u);
         var sources=sql.query("SELECT * FROM mdm_generation_source WHERE job=? ORDER BY system_nm,db_nm",(rs,i)->{
             var id=rs.getObject("id",UUID.class);
-            return new ConnectionInfo(rs.getString("system_nm"),
-                new Source(id,rs.getString("db_nm"),rs.getString("vendor"),rs.getString("host"),rs.getInt("port"),
-                    rs.getString("database_nm"),rs.getString("account"),meta.secret(rs.getString("secret"),id,false)),
+            var connection=rs.getObject("connection_id",UUID.class);
+            return new ConnectionInfo(id,rs.getString("system_nm"),rs.getString("db_nm"),connection,
+                connection==null?new Source(id,rs.getString("db_nm"),rs.getString("vendor"),rs.getString("host"),rs.getInt("port"),
+                    rs.getString("database_nm"),rs.getString("account"),meta.secret(rs.getString("secret"),id,false)):null,
                 new LinkedHashSet<>(Arrays.asList((String[])rs.getArray("schemas").getArray())));
         },job);
         check(!sources.isEmpty(),"먼저 DB를 등록하세요.");
@@ -225,8 +254,7 @@ class GenerationApi {
         var batch=new Batch(job,0);
         resetColumns(job);
         for(var info:sources){
-            var s=info.source;
-            var local=scoped.getOrDefault(s.id(),Map.of());
+            var local=scoped.getOrDefault(info.id,Map.of());
             var database=settings.withOverrides(local.get(""));
             var filters=new HashMap<String,GenerationFilter>();
             for(String schema:info.schemas){
@@ -234,11 +262,13 @@ class GenerationApi {
                 filters.put(schema,compiled.computeIfAbsent(effective,GenerationFilter::new));
             }
             try{
-                reader.read(s,info.schemas,null,new DefinitionReader(info.system,s.label(),s.vendor(),row->{
+                var link=info.connection==null?null:profile(info.connection,false);
+                var s=link==null?info.direct:link.source();
+                reader.read(s,info.schemas,null,new DefinitionReader(info.system,info.label,row->{
                     if(filters.get(row[2]).accepts(row))batch.accept(row);
-                }));
+                }),link==null?null:link.connector());
             }catch(Invalid e){
-                throw new Invalid(400,"GEN_COLLECT",info.system+" / "+s.label()+" · "+e.p.message());
+                throw new Invalid(400,"GEN_COLLECT",info.system+" / "+info.label+" · "+e.p.message());
             }
         }
         int scanned=compiled.values().stream().mapToInt(f->f.scanned).sum();
@@ -309,6 +339,7 @@ class GenerationApi {
         var data=sql.queryForMap("SELECT * FROM mdm_generation WHERE id=?",job);
         var sources=sql.queryForList("""
             SELECT id,system_nm,db_nm,vendor,host,port,database_nm,account,version,
+                   (SELECT label FROM mdm_db_connection c WHERE c.id=connection_id) AS connection_label,
                    array_to_string(schemas,', ') AS schemas,to_json(schemas)::text AS schema_list
             FROM mdm_generation_source WHERE job=? ORDER BY system_nm,db_nm
             """,job);

@@ -236,7 +236,9 @@ export async function testFields(send, writer, reviewer, admin, url, db) {
         assert.equal(await toggle.getAttribute("aria-expanded"),"true");
       }
       if(["금칙어","이음동의어"].includes(label)){
-        await p.locator('.ag-cell[col-id^="custom-"]').filter({hasText:"사전 검증"}).first().waitFor();
+        await p.locator('.ag-cell[col-id^="custom-"]').filter({hasText:"사전 검증"}).first().click();
+        await p.locator(".detail .customSection").getByText("사전 검증",{exact:true}).waitFor();
+        await p.locator(".catalogSummary #parentWordNm").waitFor();
       }
       await toggle.click();
       await customHeaders.first().waitFor({state:"detached"});
@@ -254,7 +256,7 @@ export async function testFields(send, writer, reviewer, admin, url, db) {
       .getByLabel("선택 방식")
       .selectOption({ label: "Multi · 복수 선택" });
     await fm.locator("textarea").first().fill("영업팀\n관리팀");
-    await click("적용", fm);
+    await click("저장", fm);
     await fm.getByRole("status").waitFor();
     await p.screenshot({ path: ".local/custom-admin.png" });
     await click("업무 화면으로");

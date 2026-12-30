@@ -91,7 +91,7 @@ try {
     await account("admin");
     await click("관리자");
     await click("워크플로우 설계");
-    await p.getByLabel("설계 표준구분").selectOption(code);
+    await p.getByLabel("설계 표준사전").selectOption(code);
     await click("그룹·권한 관리");
     await designer.getByPlaceholder("이름 입력").fill(code);
     await designer
@@ -149,7 +149,7 @@ try {
       .waitFor();
     assert.equal(await designer.locator(".lit").count(), 5);
     await click("설계로 돌아가기");
-    await click("초안 저장");
+    await p.keyboard.press("Control+s");
     await waitText("저장했습니다");
     await click("게시");
     await waitText("게시했습니다");
@@ -161,7 +161,7 @@ try {
     await account("alternate");
     await chooseMenu(p,"결재 대기");
     await p.getByText(name, { exact: true }).first().waitFor();
-    await click("단건 결재");
+    await click("항목별 조회");
     await p.getByText(/후보 1인 결정/).waitFor();
     await click("승인");
     await p.getByText("처리했습니다.").waitFor();

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AdminSave from "./AdminSave.vue";
 import { computed, onMounted, ref } from "vue";
 import { Save, RefreshCw } from "lucide-vue-next";
 import { useSession } from "./session";
@@ -74,7 +75,7 @@ onMounted(() => load(div.value));
   <div class="policy">
     <div class="toolbar">
       <label
-        >표준구분
+        >표준사전
         <select
           :value="div"
           :disabled="busy"
@@ -92,9 +93,7 @@ onMounted(() => load(div.value));
       <button class="end" :disabled="busy" @click="load(div)">
         <RefreshCw />다시 불러오기
       </button>
-      <button class="primary" :disabled="!dirty || busy" @click="save">
-        <Save />기준 저장
-      </button>
+      <AdminSave label="기준 저장" class="primary" :disabled="!dirty || busy" @click="save"><Save /></AdminSave>
     </div>
     <fieldset v-if="setup && config" :disabled="busy">
       <div class="options">
@@ -109,7 +108,7 @@ onMounted(() => load(div.value));
           자</label
         >
         <span
-          >선택한 표준구분의 네 사전에 적용됩니다. ‘사용 안 함’ 항목은 점검
+          >선택한 표준사전의 단어·용어·도메인·코드에 적용됩니다. ‘사용 안 함’ 항목은 점검
           화면에서 숨깁니다.</span
         >
       </div>

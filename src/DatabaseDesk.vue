@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, onMounted, watch } from "vue";
+import AdminSave from "./AdminSave.vue";
+import { computed, ref, onMounted, onActivated, watch } from "vue";
+const emit=defineEmits<{profiles:[]}>();
 import {
   Database,
   Server,
@@ -20,7 +22,7 @@ const props = defineProps<{
 }>();
 const session = useSession(),
   admin = !!props.embedded && session.canAdmin;
-type SystemRow = { id: string; name: string; description: string };
+type SystemRow = { id: string; code:string; name: string; description: string };
 type Environment = { code: string; label: string; enabled: boolean };
 const family = ref(props.initialFamily??"");
 type DatabaseRow = {
@@ -32,6 +34,7 @@ type DatabaseRow = {
   system_id: string;
   label: string;
   environment: string;
+  connection:string|null;
   family: string;
   vendor: string;
   description: string;
@@ -90,15 +93,12 @@ const labels: Record<string, string> = {
   SAME: "동일",
   MANAGED: "관리",
 };
-const ports: Record<string, number> = {
-  PostgreSQL: 5432,
-  Oracle: 1521,
-  Tibero: 8629,
-  MySQL: 3306,
-  MariaDB: 3306,
-  MSSQL: 1433,
-  MongoDB: 27017,
-};
+type Profile={id:string;label:string;vendor:string;family:string;version:string;database:string;host:string;port:number;driver_name:string};
+const profiles=ref<Profile[]>([]);
+async function loadProfiles(){
+  if(admin)profiles.value=await api("/connections");
+}
+onActivated(()=>{if(admin&&!busy.value)run(refresh)});
 const modal = ref<HTMLDialogElement>(),
   panel = ref(""),
   dashboard = ref(false),
@@ -190,6 +190,7 @@ async function refresh() {
   systems.value = result.systems;
   codes.value = result.codes;
   dbs.value = result.databases;
+  await loadProfiles();
   if (!current.value) id.value = dbs.value[0]?.id || "";
 }
 async function feed() {
@@ -224,7 +225,6 @@ function open(home = false, systemId?: string) {
 }
 function close() {
   if (busy.value) return;
-  editor.value.password = "";
   panel.value = "";
   if (!props.embedded) modal.value?.close();
 }
@@ -289,10 +289,10 @@ function jump(event: Summary) {
     }
   });
 }
-const sys = ref({ id: "", name: "", description: "" }),
+const sys = ref({ id: "", code:"", name: "", description: "" }),
   code = ref({ code: "", label: "", enabled: true });
 function showSystem(s?: SystemRow) {
-  sys.value = s ? { ...s } : { id: "", name: "", description: "" };
+  sys.value = s ? { ...s } : { id: "", code:"", name: "", description: "" };
   panel.value = "system";
   error.value = notice.value = "";
 }
@@ -319,15 +319,8 @@ function blank() {
     system: "",
     label: "",
     environment: "DEV",
-    family: "RDBMS",
-    vendor: "PostgreSQL",
     description: "",
-    host: "",
-    port: 5432,
-    database: "",
-    version: "",
-    account: "",
-    password: "",
+    connection: "",
     schemas: [] as string[],
   };
 }
@@ -340,26 +333,17 @@ const matching = computed(() =>
     s.toLowerCase().includes(schemaQuery.value.toLowerCase()),
   ),
 );
-watch(
-  () => {
-    const e = editor.value;
-    return [
-      e.host,
-      e.port,
-      e.database,
-      e.account,
-      e.password,
-      e.vendor,
-      e.family,
-    ];
-  },
-  () => {
-    available.value = [];
-    verified.value = false;
-    notice.value = "";
-  },
-  { flush: "sync" },
-);
+const profile=computed(()=>profiles.value.find(c=>c.id===editor.value.connection));
+watch(()=>editor.value.connection,()=>{
+  available.value=[];
+  verified.value=false;
+  notice.value="";
+},{flush:"sync"});
+function changeConnection(){
+  editor.value.schemas=[];
+  schemaQuery.value="";
+  if(editor.value.connection)run(test);
+}
 function editDb(system: string, d?: DatabaseRow) {
   panel.value = "db";
   error.value = notice.value = schemaQuery.value = "";
@@ -371,14 +355,8 @@ function editDb(system: string, d?: DatabaseRow) {
         system,
         label: d.label,
         environment: d.environment,
-        family: d.family,
-        vendor: d.vendor,
-        description: d.description,
-        host: d.host,
-        port: d.port,
-        database: d.database,
-        version: d.version,
-        account: d.account,
+        connection:d.connection||"",
+        description:d.description,
         schemas: [...d.schemas],
       }
     : {
@@ -397,7 +375,6 @@ async function test() {
   editor.value.schemas = editor.value.schemas.filter((s) =>
     available.value.includes(s),
   );
-  editor.value.version = result.version;
   verified.value = true;
   notice.value =
     "연결 성공 · " + available.value.length + "개 스키마를 조회했습니다.";
@@ -407,7 +384,7 @@ async function save() {
   if (
     e.id &&
     !confirm(
-      "호스트, 포트, DB, 종류, 계정 또는 스키마를 변경하면 수집본과 예약이 초기화됩니다. 관리스키마와 이력은 유지됩니다. 저장하시겠습니까?",
+      "연결정보 또는 스키마를 변경하면 수집본과 예약이 초기화됩니다. 관리스키마와 이력은 유지됩니다. 저장하시겠습니까?",
     )
   )
     return;
@@ -621,7 +598,7 @@ async function reset() {
             <p v-if="!systems.length">등록된 시스템이 없습니다.</p>
             <div class="system" v-for="s in systems" :key="s.id">
               <div class="dbRow">
-                <Server /><b>{{ s.name }}</b>
+                <Server /><b :title="s.code+' · '+s.name">{{ s.name }} <small v-if="admin">{{s.code}}</small></b>
                 <template v-if="admin"
                   ><button
                     class="push"
@@ -685,15 +662,14 @@ async function reset() {
             </div>
             <template v-if="panel === 'system'">
               <div class="formGrid">
+                <label>시스템 코드 *<input v-model.trim="sys.code" maxlength="50" required/></label>
                 <label
                   >시스템명<input
                     v-model.trim="sys.name"
                     maxlength="100" /></label
                 ><label>설명<input v-model="sys.description" /></label>
               </div>
-              <button class="primary" @click="run(saveSystem)">
-                시스템 저장
-              </button>
+              <AdminSave label="시스템 저장" class="primary" :disabled="!sys.code||!sys.name" @click="run(saveSystem)" />
             </template>
             <template v-else-if="panel === 'codes'">
               <div class="dbRow">
@@ -705,9 +681,7 @@ async function reset() {
                   placeholder="운영유형명"
                 /><label
                   ><input type="checkbox" v-model="code.enabled" /> 사용</label
-                ><button class="primary" @click="run(saveCode)">
-                  등록·변경
-                </button>
+                ><AdminSave label="운영유형 저장" class="primary" @click="run(saveCode)" />
               </div>
               <table>
                 <thead>
@@ -731,7 +705,7 @@ async function reset() {
                 <label
                   >시스템<select v-model="editor.system">
                     <option v-for="s in systems" :value="s.id">
-                      {{ s.name }}
+                      {{ s.code }} · {{ s.name }}
                     </option>
                   </select></label
                 >
@@ -750,82 +724,31 @@ async function reset() {
                     </option>
                   </select></label
                 >
-                <label
-                  >데이터베이스 유형<select
-                    v-model="editor.family"
-                    @change="
-                      editor.vendor =
-                        editor.family === 'NOSQL' ? 'MongoDB' : 'PostgreSQL';
-                      editor.port = ports[editor.vendor];
-                    "
-                  >
-                    <option>RDBMS</option>
-                    <option value="NOSQL">NoSQL</option>
-                  </select></label
-                >
-                <label
-                  >데이터베이스 종류<select
-                    v-model="editor.vendor"
-                    @change="editor.port = ports[editor.vendor]"
-                  >
-                    <option
-                      v-for="v in Object.keys(ports).filter(
-                        (v) =>
-                          (v === 'MongoDB') === (editor.family === 'NOSQL'),
-                      )"
-                    >
-                      {{ v }}
-                    </option>
-                  </select></label
-                >
-                <label
-                  >버전<input
-                    v-model.trim="editor.version"
-                    placeholder="연결 테스트 시 자동 조회"
-                /></label>
-                <label
-                  >호스트<input
-                    v-model.trim="editor.host"
-                    placeholder="서버 주소"
-                /></label>
-                <label
-                  >포트<input
-                    type="number"
-                    v-model.number="editor.port"
-                    min="1"
-                    max="65535"
-                /></label>
-                <label
-                  >DB / 서비스명<input v-model.trim="editor.database"
-                /></label>
-                <label
-                  >계정<input v-model.trim="editor.account" autocomplete="off"
-                /></label>
-                <label
-                  >비밀번호<input
-                    type="password"
-                    v-model="editor.password"
-                    :placeholder="editor.id ? '공란이면 기존 값 유지' : ''"
-                    autocomplete="new-password"
-                /></label>
+                <label>DB 연결정보
+                  <select aria-label="DB 연결정보" v-model="editor.connection" @change="changeConnection" :disabled="busy">
+                    <option value="">연결정보 선택</option>
+                    <option v-for="p in profiles" :key="p.id" :value="p.id">{{p.label}} · {{p.vendor}}</option>
+                  </select>
+                </label>
+                <template v-if="profile">
+                  <label>DB 유형 / 드라이버<input readonly :value="profile.family+' / '+profile.driver_name"/></label>
+                  <label>버전<input readonly :value="profile.version"/></label>
+                  <label>DB URL / PORT<input readonly :value="profile.host+':'+profile.port"/></label>
+                  <label>DB / 서비스명<input readonly :value="profile.database"/></label>
+                </template>
                 <label>설명<input v-model="editor.description" /></label>
               </div>
               <div class="dbRow">
-                <button @click="run(test)">연결 테스트</button>
-                <small>{{
-                  editor.vendor === "Tibero"
-                    ? "Tibero JDBC 드라이버 설치 필요"
-                    : "서버에서 허용한 호스트와 포트만 연결할 수 있습니다."
-                }}</small>
-                <button
+                <button @click="run(test)" :disabled="!profile||busy">스키마 조회</button>
+                <button @click="emit('profiles')">연결정보 관리</button>
+                <button @click="run(loadProfiles)" title="연결정보 새로고침"><RefreshCw/></button>
+                <small v-if="!profiles.length">연결정보를 먼저 등록하세요.</small>
+                <AdminSave label="데이터베이스 저장"
                   class="push primary"
                   :disabled="
-                    !verified || !editor.schemas.length || !editor.label
+                    !profile || !verified || !editor.schemas.length || !editor.label
                   "
-                  @click="run(save)"
-                >
-                  데이터베이스 저장
-                </button>
+                  @click="run(save)" />
               </div>
               <template v-if="verified">
                 <div class="dbRow">
@@ -879,9 +802,7 @@ async function reset() {
                 사용자에게 반영됩니다.
               </p>
               <div class="dbRow">
-                <button class="primary" @click="run(() => saveSchedule())">
-                  스케줄 저장</button
-                ><button
+                <AdminSave label="스케줄 저장" class="primary" @click="run(() => saveSchedule())" /><button
                   v-if="current?.cron"
                   @click="run(() => saveSchedule(true))"
                 >

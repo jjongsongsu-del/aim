@@ -15,19 +15,6 @@ export const resources = {
   CODE: "codes",
   TERM: "terms",
 };
-export const groups = [
-  "명",
-  "내용",
-  "주소",
-  "수량",
-  "금액",
-  "율",
-  "날짜",
-  "번호",
-  "분류",
-  "코드",
-  "기타",
-];
 export const codeTypes = {
   SINGLE: "단일코드",
   TREE: "계층코드",
@@ -100,6 +87,7 @@ export function attributes(kind: Kind) {
   };
 }
 export type Detail = ReturnType<typeof attributes>;
+export type InfoType = Pick<Detail,"dataType"|"length"|"scale">;
 export type Row = {
   sheetId?: number;
   staged?: boolean;
@@ -129,6 +117,9 @@ export type Row = {
   detail: Detail;
 };
 export type Entry = Row & { wordId: string };
+export function requestName(row:Pick<Row,"wordNm"|"targetTypeCd"> & {detail?:Detail;infoType?:string|null}){
+  return row.targetTypeCd==="DOMAIN" ? row.detail?.infoType||row.infoType||row.wordNm : row.wordNm;
+}
 export type Impact = {
   items: {
     stdDivCd: string;

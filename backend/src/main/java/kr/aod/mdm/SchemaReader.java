@@ -16,19 +16,38 @@ class SchemaReader {
     record Probe(String version,Set<String> schemas){}
     record Item(String schema,String kind,String parent,String name,Object attrs){}
     interface DefinitionReader {
-        void scan(Connection connection,String schema) throws SQLException;
+        void scan(Connection connection,String schema,String dialect) throws SQLException;
+    }
+    interface Connector {Connection open() throws SQLException;}
+    // A registered driver's editable display name may differ from the JDBC product.
+    private static String dialect(DatabaseMetaData md,String fallback) {
+        try{
+            return switch(Objects.toString(md.getDatabaseProductName(),"").toLowerCase(Locale.ROOT)){
+                case "postgresql"->"PostgreSQL";
+                case "mysql"->"MySQL";
+                case "mariadb"->"MariaDB";
+                case "oracle"->"Oracle";
+                case "tibero"->"Tibero";
+                case "microsoft sql server"->"MSSQL";
+                default->fallback;
+            };
+        }catch(SQLException unsupported){return fallback;}
     }
     Probe read(Source source,Set<String> selected,Consumer<Item> sink){
         return read(source,selected,sink,null);
     }
     Probe read(Source source,Set<String> selected,Consumer<Item> sink,DefinitionReader definitions){
-        String url=meta.url(source);
+        return read(source,selected,sink,definitions,null);
+    }
+    Probe read(Source source,Set<String> selected,Consumer<Item> sink,DefinitionReader definitions,Connector connector){
+        meta.checkEndpoint(source);
         try{
-            if(source.vendor().equals("MongoDB"))return mongo(source,url,selected,sink);
-            try(var c=meta.connect(source)){
+            if(source.vendor().equals("MongoDB"))return mongo(source,meta.url(source),selected,sink);
+            try(var c=connector==null ? meta.connect(source) : connector.open()){
                 var md=c.getMetaData();
-                boolean byCatalog=Set.of("MySQL","MariaDB").contains(source.vendor());
-                boolean pg=source.vendor().equals("PostgreSQL");
+                String dialect=connector==null?source.vendor():dialect(md,source.vendor());
+                boolean byCatalog=Set.of("MySQL","MariaDB").contains(dialect);
+                boolean pg=dialect.equals("PostgreSQL");
                 if(pg){
                     c.setReadOnly(true);
                     c.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
@@ -48,12 +67,12 @@ class SchemaReader {
                     }
                 }
                 check(schemas.containsAll(selected),"선택한 스키마의 조회 권한 또는 존재 여부를 확인하세요. 기존 수집본은 유지됩니다.");
-                if(definitions!=null)for(String schema:selected)definitions.scan(c,schema);
+                if(definitions!=null)for(String schema:selected)definitions.scan(c,schema,dialect);
                 if(sink!=null)for(String schema:selected){
                     if(pg)postgres(c,schema,sink);
-                    else jdbc(c,schema,byCatalog,source.vendor(),sink);
+                    else jdbc(c,schema,byCatalog,dialect,sink);
                 }
-                return new Probe(md.getDatabaseProductVersion(),schemas);
+                return new Probe(Objects.toString(md.getDatabaseProductVersion(),""),schemas);
             }
         }catch(SQLException|MongoException e){
             throw new Invalid(400,"DB_CONNECT","접속 또는 메타수집 실패 · "+source.vendor()+" 드라이버, 접속 정보와 메타데이터 조회 권한을 확인하세요.");

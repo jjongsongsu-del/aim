@@ -76,10 +76,16 @@ class WordApi {
         if(request.getParameter("domainGrpNm")!=null)groupFilter=request.getParameter("domainGrpNm");
         if(request.getParameter("codeTypeCd")!=null)groupFilter=StandardContract.code(request.getParameter("codeTypeCd"));
         var search=CatalogSearch.parse(view,targetTypeCd,keyword,searchField,conditions,fields());
+        if(view.equals("words")&&targetTypeCd.equals("DOMAIN")&&"true".equals(request.getParameter("domainTree"))){
+            search=search.byDomain();
+            String focus=request.getParameter("focus");
+            if(focus!=null&&!focus.isBlank()&&keyword.isBlank()&&conditions.isBlank()&&groupFilter.isBlank()&&initial.isBlank())
+                page=db.domainPage(stdDivCd,focus,size);
+        }
         long count=db.count(view,u.getName(),trim(id),stdDivCd,statusCd,targetTypeCd,groupFilter,category,initial,search);
         if(view.equals("history")&&count==0)throw new Invalid(404,"CMN0001","변경 이력 대상을 찾을 수 없습니다.");
         var rows=db.list(view,u.getName(),trim(id),stdDivCd,statusCd,targetTypeCd,groupFilter,category,initial,search,size,(long)page*size);
-        return ok(Map.of("content",contract.page(rows,view.equals("history"),u.getName()),"totalElements",count,"totalPages",(count+size-1)/size));
+        return ok(Map.of("content",contract.page(rows,view.equals("history"),u.getName()),"pageIndex",page,"totalElements",count,"totalPages",(count+size-1)/size));
     }
     @GetMapping("/standard/{resource:words|domains|terms|codes|aliases}/{id}")
     Object detail(@PathVariable String resource,@PathVariable UUID id){
@@ -97,12 +103,20 @@ class WordApi {
     @GetMapping("/standard/{resource:words|domains|terms|codes|aliases}/duplicate-check")
     Object duplicate(@PathVariable String resource,@RequestParam String stdDivCd,@RequestParam String checkType,@RequestParam String checkValue,
                      @RequestParam(defaultValue="") String engNm,@RequestParam(defaultValue="") String wordNm,
+                     @RequestParam(defaultValue="") String domainGrpNm,@RequestParam(defaultValue="") String dataTypeCd,
+                     @RequestParam(defaultValue="0") int dataLen,@RequestParam(defaultValue="0") int decLen,
                      @RequestParam(required=false) String targetTypeCd,@RequestParam(defaultValue="") String excludeWordId){
         targetTypeCd=StandardContract.kind(resource,targetTypeCd);
         if(!resource.equals("words")&&Set.of("DOMAIN_NM","TERM_NM").contains(checkType))checkType="WORD_NM";
         if(!Set.of("WORD_NM","ENG_ABBR_NM").contains(checkType)||checkValue.isBlank())throw new Invalid(400,"W4002","확인할 값을 선택하세요.");
         boolean name=checkType.equals("WORD_NM");
-        Word match=rules.conflict(stdDivCd,name?checkValue.strip():targetTypeCd.equals("WORD")?trim(wordNm):"",name?"":checkValue.strip(),excludeWordId,targetTypeCd,engNm,"",!name);
+        Word match;
+        if(targetTypeCd.equals("DOMAIN")&&!domainGrpNm.isBlank()&&!dataTypeCd.isBlank()&&dataLen>0){
+            Attributes d=new Attributes();
+            d.dataType=dataTypeCd;d.length=dataLen;d.scale=decLen;
+            match=db.domainConflict(stdDivCd,name?checkValue.strip():"",name?"":checkValue.strip(),excludeWordId,
+                name?checkValue.strip():trim(wordNm),domainGrpNm,d.json());
+        }else match=rules.conflict(stdDivCd,name?checkValue.strip():targetTypeCd.equals("WORD")?trim(wordNm):"",name?"":checkValue.strip(),excludeWordId,targetTypeCd,engNm,"",!name);
         return ok(match==null?Map.of("isDuplicate",false):
             Map.of("isDuplicate",true,"duplicateWordId",match.wordId(),"duplicateWordNm",match.wordNm(),"message",rules.message(match)));
     }
@@ -141,7 +155,11 @@ class WordApi {
         };
         throw new Invalid(400,key,rules.message(match));
     }
-    private Catalog entryCatalog(String kind,String div,String state,Principal u){
+    Word saveDraft(Principal u,Form form,Catalog catalog){
+        check("TEMP".equals(form.statusCd()),"임시저장 상태를 확인하세요.");
+        return (Word)((Map<?,?>)saveItem(u,form,catalog,false,null)).get("data");
+    }
+    Catalog entryCatalog(String kind,String div,String state,Principal u){
         var catalog=new Catalog(kind.equals("WORD")?List.of():db.catalog(div));
         if(state.equals("TEMP")&&!kind.equals("WORD"))for(var r:db.drafts(u.getName()))
             if(div.equals(r.stdDivCd())&&"NEW".equals(r.applyType()))catalog.entries.put(r.wordId(),r);
@@ -217,6 +235,10 @@ class WordApi {
         }
         check(flow.jdbc().queryForObject("SELECT octet_length(?::jsonb::text)<=65535",Boolean.class,detail.json()),"상세 내용은 65,535바이트 이내로 입력하세요.");
         if(!type.equals("DELETE")){
+            if(namespace.equals("DOMAIN")){
+                if(!submit)db.serialize(div);
+                flow.requireDomainGroup(div,kind,detail);
+            }
             if(submit){
                 rules.validate(item);
                 checkConflict(item);
@@ -276,6 +298,7 @@ class WordApi {
             db.serialize(w.stdDivCd());
             if(!w.applyType().equals("DELETE")){
                 var catalog=new Catalog(db.catalog(w.stdDivCd()));
+                if(Catalog.namespace(w.targetTypeCd()).equals("DOMAIN"))flow.requireDomainGroup(w.stdDivCd(),w.targetTypeCd(),w.detail());
                 catalog.validate(w,true);
                 rules.validate(w);
                 check(rules.conflict(w)==null,"승인된 항목과 중복됩니다.");
@@ -344,7 +367,16 @@ class WordApi {
             var sheet=book.createSheet("표준관리");
             int i=0;
             var header=sheet.createRow(0);
-            for(String title:List.of("표준구분","표준대상",switch(targetTypeCd){case "TERM"->"용어명";case "WORD"->"단어명";case "DOMAIN"->"도메인명";case "FORBIDDEN"->"금칙어명";case "SYNONYM"->"이음동의어명";default->"항목명";},"영문명","영문약어명","분류어 여부","설명","상태","신청일시")){
+            String nameHeader=switch(targetTypeCd){
+                case "TERM" -> "용어명";
+                case "WORD" -> "단어명";
+                case "DOMAIN" -> "도메인명";
+                case "CODE" -> view.equals("words")?"도메인명":"항목명";
+                case "FORBIDDEN" -> "금칙어명";
+                case "SYNONYM" -> "이음동의어명";
+                default -> "항목명";
+            };
+            for(String title:List.of("표준구분","표준대상",nameHeader,"영문명","영문약어명","분류어 여부","설명","상태","신청일시")){
                 sheet.setColumnWidth(i,5500);header.createCell(i++).setCellValue(title);
             }
             var fields=new LinkedHashMap<String,List<CustomFields.Field>>();

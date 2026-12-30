@@ -10,7 +10,10 @@ export async function testDatabases(
   password,
 ) {
   const call = (path, body) => send("databases" + path, body, admin);
-  const system = await call("/system", { name: "데이터 검증" });
+  await send("databases/system",{name:"코드 누락"},admin,400);
+  const system = await call("/system", { code:"DATA", name: "데이터 검증" });
+  await send("databases/system",{code:" data ",name:"코드 중복"},admin,409);
+  assert.equal((await call("?manage=true")).systems.find(s=>s.id===system).code,"DATA");
   await call("/environment", { code: "QA", label: "품질계", enabled: true });
   const a = schema + "_a",
     b = schema + "_b";
@@ -44,9 +47,93 @@ export async function testDatabases(
     assert.match((await denied.json()).message,/MDM_META_HOSTS/);
     console.log("PASS explicit DB endpoint restrictions and role check");
     const probe = await call("/test", input);
+    await send("databases/save",input,admin,400);
     assert.ok(probe.schemas.includes(a) && probe.schemas.includes(b));
-    const id = await call("/save", input);
-    await call("/save", { ...input, label: "두번째 DB", schemas: [a] });
+    for(const path of ["/drivers","/drivers/files","/connections"])await send("databases"+path,null,writer,403);
+    const catalog=await call("/drivers");
+    assert.ok(catalog.drivers.length>=136);
+    const pg=catalog.drivers.find(d=>d.driver.id==="postgres-jdbc");
+    assert.equal(pg.state,"내장");
+    if(process.argv.includes("--download-jdbc")){
+      const h2=catalog.drivers.find(d=>d.driver.id==="h2_server");
+      assert.equal(await call("/drivers/download",{id:h2.driver.id}),"설치됨");
+      const file=h2.libraries[0].file;
+      const upload=(name,body,headers=admin)=>fetch(url+"databases/drivers/upload?name="+encodeURIComponent(name),{
+        method:"POST",headers:{...headers,"Content-Type":"application/octet-stream"},body
+      });
+      const getFile=(headers)=>fetch(url+"databases/drivers/files/"+file,{headers});
+      assert.equal((await getFile(writer)).status,403);
+      const response=await getFile(admin);
+      assert.equal(response.status,200);
+      const bytes=await response.arrayBuffer();
+      assert.equal((await upload(file,bytes,writer)).status,403);
+      assert.equal((await upload("bogus.jar","not a jar")).status,400);
+      assert.equal((await upload("../bad.jar","blocked")).status,400);
+      const roundtrip=await upload(file,bytes);
+      assert.equal(roundtrip.status,200);
+      assert.equal((await roundtrip.json()).data.installed,true);
+      const tibero=catalog.drivers.find(d=>d.driver.id==="aim-tibero");
+      assert.equal(await call("/drivers/download",{id:tibero.driver.id}),"설치됨");
+      const tbFile=tibero.libraries[0].file;
+      const otherBytes=await (await fetch(url+"databases/drivers/files/"+tbFile,{headers:admin})).arrayBuffer();
+      assert.equal((await upload(file,otherBytes)).status,400);
+      assert.deepEqual(await (await getFile(admin)).arrayBuffer(),bytes);
+      assert.equal((await upload("bad-name.txt",bytes)).status,400);
+      const classFiles=[file,tbFile];
+      await send("databases/drivers/classes",{files:classFiles},writer,403);
+      for(const files of [[],[file,file],["../"+file],["not-registered.jar"]]){
+        await send("databases/drivers/classes",{files},admin,400);
+      }
+      const h2Classes=await call("/drivers/classes",{files:[file]});
+      assert.ok(h2Classes.some(c=>c.className==="org.h2.Driver"&&c.file===file&&c.provider));
+      assert.ok(h2Classes.every(c=>c.file===file));
+      const candidates=await call("/drivers/classes",{files:classFiles});
+      assert.ok(candidates.some(c=>c.className==="com.tmax.tibero.jdbc.TbDriver"&&c.file===tbFile));
+      assert.equal(new Set(candidates.map(c=>c.className)).size,candidates.length);
+      await send("databases/drivers/save",{...h2.driver,jars:file,className:"com.tmax.tibero.jdbc.TbDriver"},admin,400);
+      console.log("PASS JDBC driver discovery, class origin, isolation and admin checks");
+      const custom=await call("/drivers/save",{...h2.driver,id:"",name:"H2 검증",jars:h2.libraries[0].file});
+      const list=(await call("/drivers")).drivers;
+      assert.deepEqual(list.find(r=>r.driver.id===custom).linked,[file]);
+      assert.deepEqual(list.find(r=>r.driver.id===h2.driver.id).linked,[file]);
+      assert.ok((await call("/drivers/files")).includes(file));
+      await send("databases/drivers/save",{...h2.driver,id:custom,jars:file+","+file},admin,400);
+      await call("/drivers/delete",{id:custom,revision:0});
+      console.log("PASS Maven download and isolated driver class loading");
+    }
+    const driver=await call("/drivers/save",{...pg.driver,id:"",name:"검증 JDBC",vendor:"사내 PostgreSQL"});
+    const profile={label:"검증 공유연결",family:"RDBMS",driver,host:input.host,port:input.port,database:"mdm",
+      account:input.account,password,charset:"UTF-8",properties:{ApplicationName:"AiMTest"}};
+    await send("databases/connections/save",{...profile,password:"wrong"},admin,400);
+    assert.equal((await call("/connections")).length,0);
+    assert.ok((await call("/connections/test",profile)).schemas.includes(a));
+    const jdbcUrl="jdbc:postgresql://127.0.0.1:15438/mdm?sslmode=disable";
+    for(const bad of [jdbcUrl+"&password=fake",jdbcUrl.replace("15438","15439"),"jdbc:mysql://127.0.0.1:15438/mdm",jdbcUrl+"&socketFactory=bad"]){
+      await send("databases/connections/test",{...profile,jdbcUrl:bad},admin,400);
+    }
+    await send("databases/connections/test",{...profile,family:"FILE"},admin,400);
+    profile.jdbcUrl=jdbcUrl;
+    const connection=await call("/connections/save",{...profile,host:"ignored",port:1,database:"ignored"});
+    await send("databases/drivers/delete",{id:driver},admin,400);
+    const registration={system,connection,environment:"QA",label:input.label,schemas:[a,b]};
+    await send("databases/save",{...registration,schemas:["missing_aim_schema"]},admin,400);
+    const id=await call("/save",registration);
+    await call("/save", { ...registration, label:"두번째 DB",schemas:[a] });
+    const saved=(await call("/connections"))[0];
+    assert.equal(saved.uses,2);
+    assert.equal(saved.vendor,"사내 PostgreSQL");
+    await send("databases/drivers/save",{...pg.driver,id:driver,vendor:"변경 불가"},admin,400);
+    assert.equal(saved.jdbcUrl,jdbcUrl);
+    assert.equal(saved.family,"SQL");
+    assert.equal(saved.host,input.host);
+    assert.equal(saved.database,"mdm");
+    assert.ok(!("secret" in saved)&&!("password" in saved));
+    assert.equal(saved.properties.ApplicationName,"AiMTest");
+    assert.equal((await db.query("SELECT count(*)::int n FROM mdm_database WHERE connection_id=$1 AND secret IS NULL",[connection])).rows[0].n,2);
+    await send("databases/connections/delete",{id:connection},admin,400);
+    await send("databases/connections/save",{...profile,id:connection,revision:saved.revision,jdbcUrl:jdbcUrl.replace("127.0.0.1","localhost")},admin,400);
+    await call("/connections/save",{...profile,id:connection,password:"",revision:0});
+    console.log("PASS driver catalog, failed test rollback, shared connection, schema validation, secret handling and reference guards");
     const list = async () => (await call("?manage=true")).databases;
     assert.equal((await list()).length, 2);
     assert.ok(
@@ -169,7 +256,7 @@ export async function testDatabases(
     const published = (await user()).rows;
     const prior = await current();
     await call("/save", {
-      ...input,
+      ...registration,
       id,
       revision: prior.revision,
       password: "",

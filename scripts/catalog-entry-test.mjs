@@ -134,17 +134,18 @@ export async function testCatalogEntry(send, writer, url, db, reviewer) {
       "ㄱ",
     );
     await click("도메인");
-    await checkSummary("DOMAIN",[["#standardDivision","#groupNm"],["#wordNm","#engNm"],["#engAbbrNm","#infoType"],
+    const physicalLayout=[["#standardDivision","#groupNm"],["#wordNm","#engNm"],["#engAbbrNm","#infoType"],
       ["#dataType","#length","#scale"],["#unit","#minimum","#maximum"],["#storage","#display"],
-      ["#description"],[".catalogSummary .flags"],[".extra .subtitle"]]);
+      ["#description"],[".catalogSummary .flags"],[".extra .subtitle"]];
+    await checkSummary("DOMAIN",physicalLayout);
     assert.equal(await p.locator(".ag-header-cell[col-id=wordNm] .ag-header-cell-text").first().innerText(),"도메인명");
     assert.equal(await p.locator('[aria-label="그룹 필터"] option:checked').innerText(),"도메인그룹");
     assert.equal(await p.locator(".detail .flags").count(),1);
     await click("코드");
-    const codeLayout=[["#standardDivision","#groupNm","#wordNm"],["#engAbbrNm","#infoType"],["#description"],
-      ["#dataType","#length","#scale"],["#unit","#minimum","#maximum"],["#storage","#display"],
-      [".catalogSummary .flags"],[".extra .subtitle"]];
-    await checkSummary("CODE",codeLayout);
+    assert.equal(await p.locator(".ag-header-cell[col-id=wordNm] .ag-header-cell-text").first().innerText(),"도메인명");
+    await checkSummary("CODE",[...physicalLayout,[".codeDefinition label:first-child input",".codeDefinition label:last-child input"],
+      [".codeDefinition + .related"]]);
+    assert.equal(await p.locator(".codeDefinition + .related .relTitle strong").innerText(),"유효값 상세");
     for (const width of [1080,1280,1440,1920]) {
       await p.setViewportSize({width,height:900});
       const flags=p.locator(".catalogSummary .flags");

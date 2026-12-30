@@ -9,16 +9,35 @@ public final class CatalogSearch {
     private static final JsonMapper JSON=JsonMapper.builder().build();
     private static final String ROW="tbed_word_request";
     record Rule(String field,String op,String value,String upper) {}
-    record Query(String keyword,String predicate,List<String> args) {}
+    record Query(String keyword,String predicate,List<String> args,boolean domainTree) {
+        Query(String keyword,String predicate,List<String> args){this(keyword,predicate,args,false);}
+        Query byDomain(){return new Query(keyword,predicate,args,true);}
+    }
+    static final String DOMAIN_KEY="STD_DIV_CD, DETAIL->>'groupNm', WORD_NM";
+    // Rank by type before dictionary and group so paging and integrated search use the same hierarchy.
+    static final String DOMAIN_RANK = """
+        SELECT req_id AS domain_req, dense_rank() OVER (
+            ORDER BY grp.kind, STD_DIV_CD, DETAIL->>'groupNm', WORD_NM
+        ) AS pos FROM tbed_word_request
+        LEFT JOIN (
+            SELECT m."STD_DIV_CD" AS dictionary, g."DOMN_GRP_NM" AS group_name, g."DOMN_GRP_TYPE_CD" AS kind
+            FROM "TBST_DIVISION_DOMN_GRP" m JOIN "TBED7100" g USING ("DOMN_GRP_ID")
+        ) grp ON grp.dictionary=STD_DIV_CD AND grp.group_name=DETAIL->>'groupNm'
+        """;
     private final List<String> args=new ArrayList<>();
     private final Map<String,String> fields=new LinkedHashMap<>();
     private final Map<String,Boolean> custom=new LinkedHashMap<>();
     private final Set<String> options=new HashSet<>(Set.of("dataType","category","codeType","classYn","groupNm"));
 
     public static String count(Map<String,Object> params){
-        return "SELECT count(*) FROM tbed_word_request "+WordMapper.FILTER+where(params);
+        String key=((Query)params.get("search")).domainTree ? "DISTINCT ("+DOMAIN_KEY+")" : "*";
+        return "SELECT count("+key+") FROM tbed_word_request "+WordMapper.FILTER+where(params);
     }
     public static String list(Map<String,Object> params){
+        if(((Query)params.get("search")).domainTree)
+            return "WITH ranked AS ("+DOMAIN_RANK+WordMapper.FILTER+where(params)+") "+WordMapper.SELECT+
+                " JOIN ranked ON domain_req=req_id WHERE pos>#{offset} AND pos<=#{offset}+#{size}"+
+                " ORDER BY pos, DETAIL->>'dataType', (DETAIL->>'length')::int, (DETAIL->>'scale')::int, REQ_ID";
         return WordMapper.SELECT+WordMapper.FILTER+where(params)+
             " ORDER BY CASE WHEN #{view}='history' THEN COALESCE(PROCESSED_DTM,APPLY_DTM) ELSE APPLY_DTM END DESC, REQ_ID LIMIT #{size} OFFSET #{offset}";
     }

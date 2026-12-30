@@ -14,11 +14,20 @@ export async function testGeneration(send,writer,reviewer,admin,url,db,schema,pa
  const source={system:"고객계",label:"고객DB",vendor:"PostgreSQL",host:"127.0.0.1",port:15438,database:"mdm",account:"mdm",password,schemas:[a,b]};
  await send(root,{title:"권한검증",method:"DB"},writer,403);
  const job="/"+await call("",{title:"통합수집",method:"DB"});
+ const connection=await send("databases/connections/save",{...source,label:"자동생성용 PostgreSQL",driver:"postgres-jdbc",family:"RDBMS",charset:"",properties:{ApplicationName:"AiMGeneration"}},admin);
+ const choices=await call(job+"/connections");
+ assert.equal(choices.profiles[0].id,connection);
+ assert.ok(!("account" in choices.profiles[0])&&!JSON.stringify(choices).includes(password));
+ await send(root+job+"/connections",null,writer,404);
  await send(root+job,null,writer,404);
  assert.ok((await call(job+"/test",source)).schemas.includes(b));
  await call(job+"/sources?revision=0",source);
  await call(job+"/sources?revision=0",source,409);
- await call(job+"/sources?revision=1",{...source,label:"회원DB",schemas:[b]});
+ const linked={system:source.system,label:"회원DB",connection,schemas:[b]};
+ await call(job+"/sources?revision=1",{...linked,schemas:["not_a_schema"]},400);
+ await call(job+"/sources?revision=1",linked);
+ await send("databases/connections/delete",{id:connection,revision:0},admin,400);
+ assert.equal((await db.query("select count(*)::int n from mdm_generation_source where connection_id=$1 and secret is null and account='' ",[connection])).rows[0].n,1);
  const saved=await call(job);
  assert.equal(saved.sources.length,2);
  assert.ok(!JSON.stringify(saved).includes(password));
@@ -122,7 +131,19 @@ export async function testGeneration(send,writer,reviewer,admin,url,db,schema,pa
  await send(path,{...body,reason:" "},reviewer,400);
  await send(path,{...body,item:{...body.item,engAbbrNm:"!"}},reviewer,400);
  assert.equal((await send("sheets/"+sheet)).rows.find(r=>r.reqId===w.reqId).wordDesc,"신청 설명");
- await runUi(url,send,writer,source,a,b);
+ await runUi(url,send,writer,connection,a,b);
+ const pg=(await send("databases/drivers",null,admin)).drivers.find(r=>r.driver.id==="postgres-jdbc").driver;
+ const generic=await send("databases/drivers/save",{...pg,id:"",name:"사용자 JDBC 검증",vendor:"Generic JDBC"},admin);
+ const link=await send("databases/connections/save",{...source,label:"메타데이터 방식",driver:generic,family:"RDBMS",properties:{}},admin);
+ const genericJob="/"+await call("",{title:"JDBC 메타데이터 검증",method:"DB"});
+ await call(genericJob+"/sources?revision=0",{connection:link,system:"테스트",label:"일반 JDBC",schemas:[a]});
+ await call(genericJob+"/collect?revision=1",{});
+ const genericRows=await call(genericJob+"/rows?revision=2");
+ assert.equal(genericRows.total,2);
+ assert.equal(genericRows.rows.find(r=>r[6]==="id")[11],"Y");
+ await call(genericJob+"/delete?revision=2",{});
+ await send("databases/connections/delete",{id:link,revision:0},admin);
+ console.log("PASS generic JDBC definition reader, primary key and released connection after job removal");
  const final=(await send("sheets/"+sheet)).rows.find(r=>r.reqId===w.reqId);
  assert.equal(final.correction.before.wordDesc,"신청 설명");
  assert.equal(final.correction.actor,"reviewer");
@@ -135,7 +156,7 @@ export async function testGeneration(send,writer,reviewer,admin,url,db,schema,pa
  await db.query("drop schema if exists "+a+" cascade;drop schema if exists "+b+" cascade");
  }
 }
-async function runUi(url,send,writer,source,a,b){
+async function runUi(url,send,writer,connection,a,b){
  const browser=await chromium.launch({channel:"chrome"});
  const p=await browser.newPage({viewport:{width:1440,height:900}});
  p.setDefaultTimeout(9000);
@@ -196,11 +217,14 @@ async function runUi(url,send,writer,source,a,b){
  await input("작업명").fill("시스템 수집");
  await p.getByRole("button",{name:/DB연결.*스키마/}).click();
  await click("다음");await click("DB 등록");
- for(const [label,value] of [["시스템명","영업계"],["DB명","고객"],["접속 DB명 / 서비스명","mdm"],["호스트",source.host],["포트",String(source.port)],["계정",source.account],["비밀번호",source.password]])
-  await p.locator("dialog[open]").getByLabel(label,{exact:true}).fill(value);
- await click("연결테스트");
+ await input("DB 연결정보").selectOption(connection);
+ await input("스키마 검색").waitFor();
+ assert.equal(await p.locator("dialog[open] input[type=password]").count(),0);
+ await input("시스템명").fill("영업계");
+ await input("DB명").fill("고객");
  await input("스키마 검색").fill(a.slice(0,-2));
  await input(a).check();await input(b).check();
+ await snap("connection");
  await click("선택 스키마 등록");
  await click("컬럼정의서 수집");await preview.nth(4).waitFor();
  await snap("database");
@@ -237,6 +261,7 @@ async function runUi(url,send,writer,source,a,b){
  await click("취소");
  await click("컬럼정의서 수집");
  await p.locator(".collectionBar").getByText(/수집 2건/).waitFor();
+ await preview.nth(1).waitFor();
  assert.equal(await preview.count(),2);
  await snap("filtered");
  await click("다음");await p.locator(".report").waitFor();
@@ -268,6 +293,7 @@ async function runUi(url,send,writer,source,a,b){
  await saveRules();
  await click("컬럼정의서 수집");
  await p.locator(".collectionBar").getByText(/수집 3건/).waitFor();
+ await preview.nth(2).waitFor();
  assert.equal(await preview.count(),3);
  assert.equal(await preview.nth(2).locator("td").nth(6).innerText(),"name");
  await snap("scoped-result");
@@ -280,6 +306,7 @@ async function runUi(url,send,writer,source,a,b){
  await saveRules();
  await click("컬럼정의서 수집");
  await p.locator(".collectionBar").getByText(/수집 4건/).waitFor();
+ await preview.nth(3).waitFor();
  assert.equal(await preview.count(),4);
  console.log("PASS DB and schema overrides, independent inheritance, restore common rules and rescan");
  await change("reviewer");

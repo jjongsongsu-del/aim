@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AdminSave from "./AdminSave.vue";
 import { computed, onMounted, ref } from "vue";
 import { useSession } from "./session";
 import { kinds, type Row } from "./catalog";
@@ -228,8 +229,7 @@ onMounted(() =>
           :readonly="!!editBook.source"
         />
         <label><input type="checkbox" v-model="editBook.enabled" /> 사용</label>
-        <button class="primary" @click="saveBook">사전 저장</button
-        ><button @click="editBook = undefined">취소</button>
+        <AdminSave label="사전 저장" class="primary" @click="saveBook" /><button @click="editBook = undefined">취소</button>
       </div>
       <template v-else>
         <div class="controls">
@@ -310,9 +310,7 @@ onMounted(() =>
             <label
               ><input type="checkbox" v-model="editEntry.enabled" /> 사용</label
             >
-            <button class="primary" @click="saveEntry(editEntry)">
-              항목 저장</button
-            ><button @click="editEntry = undefined">취소</button>
+            <AdminSave label="항목 저장" class="primary" @click="saveEntry(editEntry)" /><button @click="editEntry = undefined">취소</button>
           </div>
           <textarea
             v-model="editEntry.description"

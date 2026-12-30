@@ -12,6 +12,7 @@ export type FilterSource = {
   system_nm:string;
   db_nm:string;
   vendor:string;
+  connection_label?:string;
   version:string;
   schemaList:string[];
   dbFilters?:ScopedFilters | null;

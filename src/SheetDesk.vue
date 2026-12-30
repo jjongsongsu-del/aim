@@ -12,7 +12,7 @@ import {
   ArrowRight,
 } from "lucide-vue-next";
 import { useSession } from "./session";
-import { kinds, type Row } from "./catalog";
+import { kinds, requestName, type Row } from "./catalog";
 import { type Line, useSheetSelection } from "./sheetSelection";
 import ChangeComparison from "./ChangeComparison.vue";
 type Head = {
@@ -445,7 +445,7 @@ function close() {
                   <input
                     type="checkbox"
                     :aria-label="
-                      r.wordNm + ' ' + kinds[r.targetTypeCd] + ' 선택'
+                      requestName(r) + ' ' + kinds[r.targetTypeCd] + ' 선택'
                     "
                     :disabled="!eligible(r)"
                     @click.stop
@@ -460,7 +460,7 @@ function close() {
                 </td>
                 <td>{{ session.divisions[r.stdDivCd] }}</td>
                 <td>
-                  <strong>{{ r.wordNm }}</strong>
+                  <strong>{{ requestName(r) }}</strong>
                 </td>
                 <td>{{ r.engAbbrNm || "–" }}</td>
                 <td :class="{ red: r.statusCd === 'REJECTED' }">
@@ -472,7 +472,7 @@ function close() {
                       : status[r.statusCd]
                   }}
                   {{ r.stepName }}
-                  <input v-if="review&&selected.includes(r.reqId)" class="perItem" v-model="reasons[r.reqId]" maxlength="500" :aria-label="r.wordNm+' 반려 사유'" :placeholder="reason||'개별 반려 사유'" @click.stop />
+                  <input v-if="review&&selected.includes(r.reqId)" class="perItem" v-model="reasons[r.reqId]" maxlength="500" :aria-label="requestName(r)+' 반려 사유'" :placeholder="reason||'개별 반려 사유'" @click.stop />
                 </td>
                 <td>
                   <button v-if="compose" @click="edit(r)">수정</button

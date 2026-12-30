@@ -1,4 +1,4 @@
-import { codeTypes, dataTypes, groups, kinds, type Kind } from "./catalog";
+import { codeTypes, dataTypes, kinds, type Kind } from "./catalog";
 import { active, type Schema } from "./customFields";
 import type { ICellRendererParams } from "ag-grid-community";
 
@@ -7,7 +7,7 @@ export type Criteria = {field:string; keyword:string; rules:Condition[]};
 export const emptySearch = ():Criteria => ({field:"all", keyword:"", rules:[]});
 type Field = {key:string; label:string; options?:string[]; number?:boolean};
 
-export function searchFields(kind:Kind, schema?:Schema) {
+export function searchFields(kind:Kind, schema:Schema|undefined, groups:string[]) {
   const result:Field[] = [{key:"all",label:"전체 항목"}];
   function add(key:string,label:string,options?:string[],number=false) {
     result.push({key,label,options,number});

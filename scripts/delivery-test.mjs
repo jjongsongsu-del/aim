@@ -141,6 +141,8 @@ try {
   } else if(process.argv.includes("--tabs")){
     process.env.MDM_URL=new URL("/",url).href;
     await import("./work-tabs-test.mjs");
+  } else if(process.argv.includes("--domain-groups")){
+    await (await import("./domain-groups-test.mjs")).testDomainGroups(send,writer,reviewer,await headers("admin"),url,db);
   } else if(process.argv.includes("--search")){
     await (await import("./catalog-search-test.mjs")).testSearch(send,writer,await headers("admin"),url,db);
   } else if(process.argv.includes("--catalog-entry")){

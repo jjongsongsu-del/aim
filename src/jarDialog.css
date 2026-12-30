@@ -1,0 +1,23 @@
+dialog{padding:0;margin:auto;border:0;border-radius:12px;width:min(540px,92vw);color:#243c5e;box-shadow:0 18px 68px #15264b38;font-size:13px}
+dialog::backdrop{background:rgba(17,34,62,.42)}
+header,footer,.searchBar,label{display:flex;align-items:center;gap:9px}
+header,footer{padding:14px 20px;background:white;justify-content:space-between}
+header{border-bottom:1px solid #dde5f1;font-size:16px}
+header button{border:none}
+footer{border-top:1px solid #dde5f1}
+footer span{margin-right:auto}
+.body{padding:16px 20px}
+p{margin:0 0 12px;overflow-wrap:anywhere}
+b{color:#265fb7}
+.searchBar label{flex:1;min-width:0}
+.searchBar input{flex:1;min-width:0}
+svg{width:16px;height:16px;flex:none}
+.results{border:1px solid #dae4f0;border-radius:6px;margin-top:12px;max-height:min(360px,45vh);overflow:auto}
+.results p{padding:34px 16px;margin:0;text-align:center;color:#587191}
+.results p[role=alert]{color:#a93232}
+.results label{padding:11px 12px;cursor:pointer;overflow-wrap:anywhere}
+.results label+label{border-top:1px solid #e5ebf4}
+.results input{width:15px;height:15px;flex:none;accent-color:#3269d3}
+.results label:not(.linked):hover,.results label:not(.linked):has(:checked){background:#edf4ff}
+.results .linked{background:#f7f9fc;color:#65748f;cursor:default}
+.results small{margin-left:auto;white-space:nowrap}

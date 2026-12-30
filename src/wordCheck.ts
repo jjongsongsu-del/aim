@@ -40,6 +40,7 @@ export function useWordCheck(
       row().targetTypeCd,
       row().applyType,
       row()[field],
+      row().targetTypeCd==="DOMAIN" && [row().wordNm,row().detail.groupNm,row().detail.dataType,row().detail.length,row().detail.scale],
       session.token,
       retry.value,
     ],
@@ -67,6 +68,9 @@ export function useWordCheck(
               stdDivCd: f.stdDivCd,
               excludeWordId: f.applyType === "NEW" ? "" : f.wordId,
               wordNm: f.wordNm,
+              domain: f.targetTypeCd==="DOMAIN" ? {
+                groupNm:f.detail.groupNm,dataType:f.detail.dataType,length:f.detail.length||0,scale:f.detail.scale||0,
+              }:undefined,
               engNm: f.engNm,
               wordDesc:
                 f.targetTypeCd === "WORD" && field === "wordNm"

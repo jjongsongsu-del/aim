@@ -24,13 +24,15 @@ class DatabaseApi {
     private final TransactionTemplate tx;
     private final JsonMapper json;
     private static final ZoneId SEOUL=ZoneId.of("Asia/Seoul");
-    DatabaseApi(Workflow flow,MetadataApi meta,SchemaReader reader,TransactionTemplate tx,JsonMapper json){
+    private final ConnectionApi connections;
+    DatabaseApi(Workflow flow,MetadataApi meta,SchemaReader reader,TransactionTemplate tx,JsonMapper json,ConnectionApi connections){
+        this.connections=connections;
         this.flow=flow;this.meta=meta;this.reader=reader;this.sql=flow.jdbc();this.tx=tx;this.json=json;
     }
-    record SystemInput(UUID id,String name,String description){}
+    record SystemInput(UUID id,String code,String name,String description){}
     record Code(String code,String label,boolean enabled){}
     record Config(UUID id,UUID system,String environment,String family,String label,String description,
-        String vendor,String version,String host,int port,String database,String account,String password,List<String> schemas,long revision){}
+        String vendor,String version,String host,Integer port,String database,String account,String password,List<String> schemas,Long revision,UUID connection){}
     record Schedule(String cron,boolean auto,long revision){}
     record Range(LocalDate from,LocalDate to,String action){}
     record Key(String schema_nm,String kind,String parent_nm,String name,String change){}
@@ -56,8 +58,8 @@ class DatabaseApi {
         if(manage)flow.require(u,"admin");else flow.require(u,"admin","writer","reviewer","inspector");
         var systems=sql.queryForList("SELECT * FROM mdm_db_system s WHERE ? OR EXISTS (SELECT 1 FROM mdm_database d WHERE d.system_id=s.id AND d.retired_at IS NULL AND (? OR d.published_at IS NOT NULL)) ORDER BY name",manage,inventory);
         var codes=sql.queryForList("SELECT code,label,enabled FROM mdm_common_code WHERE category='DB_ENV' ORDER BY code");
-        String fields=manage?",host,port,database_nm AS database,account,schemas::text,cron,auto_sync,next_run,collected_at,last_error,revision":"";
-        var dbs=sql.queryForList("SELECT id,system_id,environment,label,description,vendor,version,family,published_at"+fields+
+        String fields=manage?",connection_id AS connection,host,port,database_nm AS database,account,schemas::text,cron,auto_sync,next_run,collected_at,last_error,revision":"";
+        var dbs=sql.queryForList("SELECT id,system_id,environment,label,description,vendor,coalesce((SELECT c.version FROM mdm_db_connection c WHERE c.id=connection_id),version) AS version,family,published_at"+fields+
             (inventory&&!manage?",collected_at,revision":"")+
             ",mdm_allowed(?,'SCHEMA_COLLECT','',system_id::text,id::text,environment) AS can_collect FROM mdm_database WHERE retired_at IS NULL AND (? OR published_at IS NOT NULL) ORDER BY label",u.getName(),manage||inventory);
         if(inventory||manage){
@@ -78,8 +80,14 @@ class DatabaseApi {
     Object system(Principal u,@RequestBody SystemInput input){
         flow.require(u,"admin");
         check(!trim(input.name).isEmpty()&&input.name.length()<=100,"시스템명을 확인하세요.");
+        String code=trim(input.code);
+        check(!code.isBlank()&&code.length()<=50,"시스템 코드를 1~50자로 입력하세요.");
         UUID id=input.id==null?UUID.randomUUID():input.id;
-        sql.update("INSERT INTO mdm_db_system VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,description=excluded.description",id,trim(input.name),trim(input.description));
+        try{
+            sql.update("INSERT INTO mdm_db_system(id,code,name,description) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET code=excluded.code,name=excluded.name,description=excluded.description",id,code,trim(input.name),trim(input.description));
+        }catch(org.springframework.dao.DuplicateKeyException e){
+            throw new Invalid(409,"DB_SYSTEM","시스템 코드 또는 시스템명이 이미 등록되어 있습니다.");
+        }
         return ok(id);
     }
     @PostMapping("/environment")
@@ -89,50 +97,55 @@ class DatabaseApi {
         sql.update("INSERT INTO mdm_common_code VALUES('DB_ENV',?,?,?) ON CONFLICT(category,code) DO UPDATE SET label=excluded.label,enabled=excluded.enabled",input.code,trim(input.label),input.enabled);
         return ok(true);
     }
-    private Source source(Config d){
-        check(!trim(d.host).isEmpty()&&!trim(d.database).isEmpty()&&!trim(d.account).isEmpty()&&!trim(d.vendor).isEmpty(),"접속 정보를 입력하세요.");
+    private ConnectionApi.Link target(Config d,boolean lock){
+        if(d.connection!=null)return connections.load(d.connection,lock);
+        // Compatibility for existing integrations posting inline connection fields.
+        check(d.port!=null&&!trim(d.host).isEmpty()&&!trim(d.database).isEmpty()&&!trim(d.account).isEmpty()&&!trim(d.vendor).isEmpty(),"접속 정보를 입력하세요.");
         check(("MongoDB".equals(d.vendor)?"NOSQL":"RDBMS").equals(d.family),"데이터베이스 유형과 종류를 확인하세요.");
         String password=d.password;
         if(trim(password).isEmpty()&&d.id!=null){
-            var secret=sql.queryForList("SELECT secret FROM mdm_database WHERE id=? AND retired_at IS NULL AND host=? AND port=? AND vendor=? AND database_nm=? AND account=?",String.class,
+            var secret=sql.queryForList("SELECT coalesce(secret,(SELECT c.secret FROM mdm_db_connection c WHERE c.id=connection_id AND c.id=mdm_database.id)) FROM mdm_database WHERE id=? AND retired_at IS NULL AND host=? AND port=? AND vendor=? AND database_nm=? AND account=?",String.class,
                 d.id,d.host,d.port,d.vendor,d.database,d.account);
-            check(!secret.isEmpty(),"접속 대상을 변경하면 비밀번호를 다시 입력하세요.");
+            check(!secret.isEmpty()&&secret.getFirst()!=null,"접속 대상을 변경하면 비밀번호를 다시 입력하세요.");
             password=meta.secret(secret.getFirst(),d.id,false);
         }
         check(!trim(password).isEmpty(),"비밀번호를 입력하세요.");
-        return new Source(d.id,d.label,d.vendor,d.host,d.port,d.database,d.account,password);
+        return new ConnectionApi.Link(null,new Source(d.id,d.label,d.vendor,d.host,d.port,d.database,d.account,password),d.family,d.version,null);
     }
     @PostMapping("/test")
     Object test(Principal u,@RequestBody Config d){
         flow.require(u,"admin");
-        return ok(reader.read(source(d),Set.of(),item->{}));
+        var target=target(d,false);
+        return ok(reader.read(target.source(),Set.of(),null,null,target.connector()));
     }
     @PostMapping("/save")
     @Transactional
     Object save(Principal u,@RequestBody Config d){
         flow.require(u,"admin");
         check(d.system!=null&&!trim(d.label).isEmpty()&&d.label.length()<=100&&d.schemas!=null&&!d.schemas.isEmpty(),"시스템, DB명과 스키마를 선택하세요.");
+        check(d.connection!=null,"등록된 DB 연결정보를 선택하세요.");
         check(!sql.queryForList("SELECT 1 FROM mdm_common_code WHERE category='DB_ENV' AND code=? AND enabled",d.environment).isEmpty(),"사용 중인 운영유형을 선택하세요.");
-        Source s=source(d);
+        var target=target(d,true);
+        Source s=target.source();
         var schemas=new TreeSet<>(d.schemas);
-        var probe=reader.read(s,schemas,null);
+        var probe=reader.read(s,schemas,null,null,target.connector());
         UUID id=d.id==null?UUID.randomUUID():d.id;
-        String version=trim(d.version).isEmpty()?probe.version():trim(d.version);
-        var args=new ArrayList<Object>(List.of(d.system,trim(d.label),d.environment,d.family,d.vendor,trim(d.description),d.host,d.port,d.database,d.account,
-            meta.secret(s.password(),id,true),version,json.writeValueAsString(schemas),id));
+        String version=trim(target.version()).isEmpty()?probe.version():trim(target.version());
+        var args=new ArrayList<Object>(Arrays.asList(d.system,trim(d.label),d.environment,target.family(),s.vendor(),trim(d.description),s.host(),s.port(),s.database(),s.account(),
+            null,version,json.writeValueAsString(schemas),d.connection,id));
         if(d.id==null)sql.update("""
-            INSERT INTO mdm_database(system_id,label,environment,family,vendor,description,host,port,database_nm,account,secret,version,schemas,id)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?::jsonb,?)
+            INSERT INTO mdm_database(system_id,label,environment,family,vendor,description,host,port,database_nm,account,secret,version,schemas,connection_id,id)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?::jsonb,?,?)
             """,args.toArray());
         else{
             args.add(d.revision);
             boolean sameTarget=!sql.queryForList("""
                 SELECT 1 FROM mdm_database WHERE id=? AND retired_at IS NULL AND revision=? AND host=? AND port=? AND database_nm=? AND account=?
-                AND vendor=? AND schemas=?::jsonb FOR UPDATE
-                """,id,d.revision,d.host,d.port,d.database,d.account,d.vendor,json.writeValueAsString(schemas)).isEmpty();
+                AND vendor=? AND schemas=?::jsonb AND connection_id IS NOT DISTINCT FROM ?::uuid FOR UPDATE
+                """,id,d.revision,s.host(),s.port(),s.database(),s.account(),s.vendor(),json.writeValueAsString(schemas),d.connection).isEmpty();
             fresh(sql.update("""
                 UPDATE mdm_database SET system_id=?,label=?,environment=?,family=?,vendor=?,description=?,host=?,port=?,database_nm=?,account=?,
-                 secret=?,version=?,schemas=?::jsonb,revision=revision+1,last_error=NULL
+                 secret=?,version=?,schemas=?::jsonb,connection_id=?,revision=revision+1,last_error=NULL
                 WHERE id=? AND retired_at IS NULL AND revision=?
                 """,args.toArray())==1);
             if(!sameTarget){
@@ -196,7 +209,8 @@ class DatabaseApi {
     }
     private int scan(UUID id,String actor,boolean scheduled){
         var d=sql.queryForMap("SELECT * FROM mdm_database WHERE id=? FOR UPDATE",id);
-        var s=new Source(id,(String)d.get("label"),(String)d.get("vendor"),(String)d.get("host"),(int)d.get("port"),
+        var link=d.get("connection_id")==null?null:connections.load((UUID)d.get("connection_id"),false);
+        var s=link!=null?link.source():new Source(id,(String)d.get("label"),(String)d.get("vendor"),(String)d.get("host"),(int)d.get("port"),
             (String)d.get("database_nm"),(String)d.get("account"),meta.secret(d.get("secret").toString(),id,false));
         var schemas=Set.of(json.readValue(d.get("schemas").toString(),String[].class));
         var batch=new ArrayList<Object[]>();
@@ -209,7 +223,7 @@ class DatabaseApi {
         reader.read(s,schemas,item->{
             batch.add(new Object[]{id,item.schema(),item.kind(),item.parent(),item.name(),json.writeValueAsString(item.attrs())});
             if(batch.size()>=500)flush.run();
-        });
+        },null,link==null?null:link.connector());
         flush.run();
         sql.update("UPDATE mdm_database SET collected_at=clock_timestamp(),last_error=NULL,revision=revision+1 WHERE id=?",id);
         boolean sync=scheduled&&Boolean.TRUE.equals(d.get("auto_sync"));

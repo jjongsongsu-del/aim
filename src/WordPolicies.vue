@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AdminSave from "./AdminSave.vue";
 import { ref, onMounted } from "vue";
 import { useSession } from "./session";
 type Policy = {
@@ -75,13 +76,10 @@ onMounted(() => request());
         role="status"
         >{{ saved }}</span
       >
-      <button
+      <AdminSave label="기준 저장"
         class="savePolicy"
         :disabled="!p || pending"
-        @click="request(true)"
-      >
-        기준 저장
-      </button>
+        @click="request(true)" />
     </div>
     <div v-if="p" class="columns">
       <div class="box">

@@ -1,0 +1,21 @@
+.grid button:is(.domainTypeHeading,.domainHeading) {
+  display:flex; align-items:center; justify-content:flex-start; gap:10px;
+  height:100%; width:100%; padding:0 14px; border:0; border-radius:0; box-shadow:none;
+  background:#e6effd; color:#1b437f; font-size:13px; font-weight:700;
+}
+.grid button.domainHeading {padding-left:34px; background:#f4f7fc; color:#284665}
+.grid button:is(.domainTypeHeading,.domainHeading):hover { background:#dae9ff }
+.grid button:is(.domainTypeHeading,.domainHeading) span {font-weight:500; color:#516d8f; font-size:12px}
+.grid .domainHeading small {margin-left:auto; font-weight:500; color:#516886; font-size:12px}
+.grid .domainSingle {padding-left:56px}
+.grid button.domainExpand {
+  display:inline-flex; align-items:center; gap:9px; max-width:100%; overflow:hidden;
+  padding:0 3px 0 40px; height:30px; border:none; background:none; box-shadow:none;
+  font:inherit; color:#134f96; vertical-align:middle;
+}
+.grid :is(.domainExpand,.domainTypeHeading,.domainHeading)::before {
+  content:""; width:6px; height:6px; border:solid currentColor; border-width:0 2px 2px 0;
+  transform:rotate(-45deg); flex:none;
+}
+.grid :is(.domainExpand,.domainTypeHeading,.domainHeading)[aria-expanded=true]::before { transform:rotate(45deg); margin-top:-4px; }
+.grid .domainChild { padding-left:74px; color:#4c678a; font-size:12px; font-weight:500; }

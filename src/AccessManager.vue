@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AdminSave from "./AdminSave.vue";
 import { ref, computed, onMounted } from "vue";
 import { Plus, Copy, Save, Trash2, Search, ShieldCheck } from "lucide-vue-next";
 import { useSession } from "./session";
@@ -49,7 +50,7 @@ const users = props.mode === 1,
   lookup = props.mode === 2;
 const labels: Record<string, string> = {
   ALL: "전체",
-  DIV: "표준구분",
+  DIV: "표준사전",
   SYSTEM: "시스템",
   DB: "데이터베이스",
   ENV: "운영유형",
@@ -351,14 +352,11 @@ function describe(value: string) {
             >
               <Copy />역할 복제
             </button>
-            <button
+            <AdminSave label="설정 저장"
               v-if="!lookup && !locked"
               class="primary"
               :disabled="busy || !dirty"
-              @click="save"
-            >
-              <Save />설정 저장
-            </button>
+              @click="save"><Save /></AdminSave>
           </div>
           <p v-if="locked && !lookup">
             {{

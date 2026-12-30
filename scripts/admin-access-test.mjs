@@ -17,7 +17,7 @@ export async function testAccess(send, writer, reviewer, admin, url) {
     p.on("pageerror", (e) => errors.push(e.message));
     p.on("dialog", (d) => d.accept());
     await p.goto(new URL("/", url).href);
-    await p.getByRole("button", { name: "표준 신청", exact: true }).waitFor();
+    await p.getByLabel("개발 계정 전환").waitFor();
     return p;
   }
   const button = (p, name) => p.getByRole("button", { name, exact: true });
@@ -26,7 +26,7 @@ export async function testAccess(send, writer, reviewer, admin, url) {
     const user = await launch(),
       manager = await launch();
     assert.equal(await button(user, "관리자").count(), 0);
-    await click(user, "표준 신청");
+    await chooseMenu(user, "표준 신청");
     await click(user, "신청항목추가");
     await user.locator("#wordNm").fill("권한검증");
     await manager.getByLabel("개발 계정 전환").selectOption("admin");
@@ -40,7 +40,7 @@ export async function testAccess(send, writer, reviewer, admin, url) {
       .selectOption("STANDARD_APPROVE");
     await manager.getByLabel("적용 범위").selectOption("DIV");
     await manager.getByLabel("적용 대상").selectOption("INFO");
-    await click(manager, "설정 저장");
+    await manager.keyboard.press("Control+s");
     await manager.locator(".access [role=status]").waitFor();
     await click(manager, "사용자별 역할");
     await manager
@@ -92,10 +92,11 @@ export async function testAccess(send, writer, reviewer, admin, url) {
     );
     await user.setViewportSize({ width: 1440, height: 900 });
     const menu = user.locator(".adminPage aside");
-    assert.equal(await menu.locator("button").count(), 15);
+    assert.equal(await menu.locator("button").count(), 21);
     for (const name of [
       "결재선",
-      "표준구분",
+      "표준사전",
+      "도메인그룹",
       "코드 원본",
       "담당자 변경",
       "단어사전 기준",
@@ -103,9 +104,14 @@ export async function testAccess(send, writer, reviewer, admin, url) {
       "발송 관리",
       "사용자정의속성관리",
       "메타데이터",
+      "시스템 관리",
+      "DB연결드라이버 관리",
+      "DB연결정보 관리",
       "데이터베이스",
       "계정·권한 관리",
     ]) {
+      // Close completed admin tabs before the eight-tab limit evicts the draft.
+      const previous = await user.locator(".workTab.selected .closeTab").getAttribute("aria-label");
       await click(menu, name);
       await user
         .locator(".adminHead h2")
@@ -114,6 +120,8 @@ export async function testAccess(send, writer, reviewer, admin, url) {
         .first()
         .waitFor();
       assert.equal(await user.locator("dialog[open]").count(), 0, name);
+      const oldTab=user.locator(".workTab:not(.selected)").getByRole("button",{name:previous,exact:true});
+      if(await oldTab.count()) await oldTab.click();
       if (name === "사용자정의속성관리")
         await user.screenshot({ path: ".local/access-fields.png" });
       if (name === "데이터베이스") {
@@ -161,4 +169,4 @@ export async function testAccess(send, writer, reviewer, admin, url) {
     await browser.close();
   }
 }
-import {openMenu} from "./nav-test-utils.mjs";
+import {chooseMenu,openMenu} from "./nav-test-utils.mjs";

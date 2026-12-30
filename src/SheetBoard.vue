@@ -16,7 +16,7 @@ import {
   Search,
 } from "lucide-vue-next";
 import { useSession } from "./session";
-import { kinds, type Row } from "./catalog";
+import { kinds, requestName, type Row } from "./catalog";
 import SheetTrail from "./SheetTrail.vue";
 import SheetHistory from "./SheetHistory.vue";
 import RetrySheet from "./RetrySheet.vue";
@@ -136,12 +136,12 @@ const date = (v?: string) =>
         .toLocaleString("sv-SE", { timeZone: "Asia/Seoul" })
         .slice(0, 16)
     : "–";
-type QueueItem=Pick<Line,"reqId"|"wordNm"|"stdDivCd"|"engAbbrNm"|"targetTypeCd"|"applyType"|"applyDtm">;
+type QueueItem=Pick<Line,"reqId"|"wordNm"|"stdDivCd"|"engAbbrNm"|"targetTypeCd"|"applyType"|"applyDtm">&{infoType?:string};
 const modal=ref<HTMLDialogElement>(),queue=ref<QueueItem[]>([]),checked=ref<string[]>([]);
 const groupFilter=ref("");
 const keyword=computed(()=>query.value.trim().toLowerCase());
 const queued=computed(()=>queue.value.filter(r=>(!api.standard||api.standard===r.stdDivCd)&&
-  [r.wordNm,r.engAbbrNm,kinds[r.targetTypeCd],types[r.applyType]].join(" ").toLowerCase().includes(keyword.value)));
+  [requestName(r),r.engAbbrNm,kinds[r.targetTypeCd],types[r.applyType]].join(" ").toLowerCase().includes(keyword.value)));
 const waitingItems=computed(()=>queued.value.filter(r=>!groupFilter.value||r.targetTypeCd===groupFilter.value));
 const allChecked=computed(()=>!!waitingItems.value.length&&waitingItems.value.every(r=>checked.value.includes(r.reqId)));
 function toggleQueue(){
@@ -386,7 +386,7 @@ async function decide(reject: boolean) {
         " 처리할까요?\n\n" +
         summary +
         (list.length > 8 ? "\n외 " + (list.length - 8) + "건" : "") +
-        (reject ? "\n\n"+list.slice(0,8).map(r=>r.wordNm+" · "+reasonFor(r.reqId)).join("\n") : ""),
+        (reject ? "\n\n"+list.slice(0,8).map(r=>requestName(r)+" · "+reasonFor(r.reqId)).join("\n") : ""),
     )
   )
     return;
@@ -503,7 +503,7 @@ const savedNames = computed(
 function displayName(row: Line) {
   return current.value?.draft && current.value.resubmission
     ? savedNames.value.get(row.reqId) || row.wordNm
-    : row.wordNm;
+    : requestName(row);
 }
 async function removeDraft() {
   const s = current.value;
@@ -712,9 +712,9 @@ function byKind(k: string) {
         <table aria-label="신청대기 목록">
          <thead><tr><th style="width:45px"><input type="checkbox" aria-label="신청대기 전체 선택" :checked="allChecked" :indeterminate="!allChecked&&waitingItems.some(r=>checked.includes(r.reqId))" :disabled="!waitingItems.length" @change="toggleQueue"/></th><th>표준구분</th><th>대상</th><th>유형</th><th style="width:22%">항목명</th><th>영문약어명</th><th style="width:17%">신청추가 일시</th><th>상태</th></tr></thead>
          <tbody><tr v-for="r in queuePage" :key="r.reqId" :aria-selected="checked.includes(r.reqId)" @click="checked=checked.includes(r.reqId)?checked.filter(id=>id!==r.reqId):[...checked,r.reqId]">
-           <td><input type="checkbox" :aria-label="r.wordNm+' 선택'" v-model="checked" :value="r.reqId" @click.stop/></td>
+           <td><input type="checkbox" :aria-label="requestName(r)+' 선택'" v-model="checked" :value="r.reqId" @click.stop/></td>
            <td>{{api.divisions[r.stdDivCd]}}</td><td>{{kinds[r.targetTypeCd]}}</td><td>{{types[r.applyType]}}</td>
-           <td><button class="subjectLink" :title="r.wordNm+' 수정'" @click.stop="editQueue(r)">{{r.wordNm}}</button></td>
+           <td><button class="subjectLink" :title="requestName(r)+' 수정'" @click.stop="editQueue(r)">{{requestName(r)}}</button></td>
            <td>{{r.engAbbrNm}}</td><td>{{date(r.applyDtm)}}</td><td><span class="badge queue">신청대기</span></td>
          </tr></tbody>
         </table>
@@ -1073,7 +1073,7 @@ function byKind(k: string) {
                         <input
                           type="checkbox"
                           :aria-label="
-                            r.wordNm + ' ' + kinds[r.targetTypeCd] + ' 선택'
+                            requestName(r) + ' ' + kinds[r.targetTypeCd] + ' 선택'
                           "
                           v-model="selected"
                           :disabled="!eligible(r)"
@@ -1109,7 +1109,7 @@ function byKind(k: string) {
                         }}
                       </td>
                       <td v-if="review">
-                        <input v-if="eligible(r)" v-model="reasons[r.reqId]" :aria-label="r.wordNm+' 반려 사유'" class="rowReason" maxlength="500"
+                        <input v-if="eligible(r)" v-model="reasons[r.reqId]" :aria-label="requestName(r)+' 반려 사유'" class="rowReason" maxlength="500"
                           :placeholder="selected.includes(r.reqId)&&reason?reason:'개별 사유 입력'" @focus="focus=r" @click.stop @keydown.stop
                           @input="!selected.includes(r.reqId)&&include([r])"/>
                         <span v-else :title="r.rejectReason">{{r.rejectReason||"–"}}</span>

@@ -5,10 +5,12 @@ import NavDropdown from "./NavDropdown.vue";
 import AimLogin from "./AimLogin.vue";
 import WorkspaceTools from "./WorkspaceTools.vue";
 import App from "./App.vue";
+import {useSaveShortcut} from "./saveShortcut";
 import {useSession} from "./session";
 import {dbTitles,standardTitles,title,type Page,type Destination,type PageControl} from "./workTabs";
 
 const session=useSession();
+useSaveShortcut();
 const initialized=ref(false),busy=ref(false),error=ref("");
 const tools=ref<InstanceType<typeof WorkspaceTools>>();
 const writer=computed(()=>session.canRequest);

@@ -1,0 +1,33 @@
+-- Retain the existing group IDs used by TBED7200 and the names stored in request history.
+ALTER TABLE "TBED7100"
+  ADD COLUMN "DOMN_GRP_TYPE_CD" varchar(10) NOT NULL DEFAULT 'GROUP'
+    CHECK ("DOMN_GRP_TYPE_CD" IN ('GROUP','INDIVIDUAL')),
+  ADD COLUMN "DOMN_GRP_DESC" varchar(1000) NOT NULL DEFAULT '',
+  ADD COLUMN "BASIC_YN" boolean NOT NULL DEFAULT false;
+
+INSERT INTO "TBED7100" ("DOMN_GRP_NM","BASIC_YN")
+SELECT unnest(ARRAY['명','내용','주소','수량','금액','율','날짜','번호','분류','코드','기타']), true
+ON CONFLICT ("DOMN_GRP_NM") DO UPDATE SET "BASIC_YN"=true;
+
+INSERT INTO "TBED7100" ("DOMN_GRP_NM")
+SELECT DISTINCT detail->>'groupNm' FROM tbed_word_request
+WHERE target_cd IN ('DOMAIN','CODE') AND btrim(detail->>'groupNm')<>''
+ON CONFLICT DO NOTHING;
+
+CREATE TABLE "TBST_DIVISION_DOMN_GRP" (
+  "STD_DIV_CD" varchar(8) NOT NULL REFERENCES "TBST_DIVISION" ("STD_DIV_CD"),
+  "DOMN_GRP_ID" uuid NOT NULL REFERENCES "TBED7100" ("DOMN_GRP_ID"),
+  "REGR_ID" varchar(64) NOT NULL, "REG_DTM" timestamptz NOT NULL,
+  "UPDR_ID" varchar(64), "UPD_DTM" timestamptz,
+  PRIMARY KEY ("STD_DIV_CD","DOMN_GRP_ID")
+);
+CREATE TRIGGER mdm_stamp BEFORE INSERT OR UPDATE ON "TBST_DIVISION_DOMN_GRP"
+  FOR EACH ROW EXECUTE FUNCTION mdm_stamp();
+CREATE INDEX "IX_TBST_DIVISION_DOMN_GRP_ID" ON "TBST_DIVISION_DOMN_GRP" ("DOMN_GRP_ID");
+
+INSERT INTO "TBST_DIVISION_DOMN_GRP" ("STD_DIV_CD","DOMN_GRP_ID")
+SELECT d.code,g."DOMN_GRP_ID" FROM tbst_division d CROSS JOIN "TBED7100" g WHERE g."BASIC_YN"
+UNION
+SELECT w.std_div_cd,g."DOMN_GRP_ID" FROM tbed_word_request w
+JOIN "TBED7100" g ON g."DOMN_GRP_NM"=w.detail->>'groupNm'
+WHERE w.target_cd IN ('DOMAIN','CODE');

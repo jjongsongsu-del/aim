@@ -181,9 +181,9 @@ function emphasize(col:number){
    <button v-else-if="difference" class="push" @click="difference=''"><ChevronLeft/>통계로 돌아가기</button>
   </div>
   <div v-if="step===2&&job.method==='DB'" class="dbList">
-    <div v-if="!job.sources.length" class="hint">DB 등록에서 접속정보를 입력하고 연결테스트 후 스키마를 선택하세요.</div>
+    <div v-if="!job.sources.length" class="hint">DB 등록에서 관리자가 등록한 연결정보를 선택한 뒤 수집할 스키마를 지정하세요.</div>
     <table v-else aria-label="등록 DB"><thead><tr><th>시스템명</th><th>DB명</th><th>종류</th><th>DB 수집 조건</th><th>스키마별 수집 조건</th><th>관리</th></tr></thead>
-    <tbody><tr v-for="s in job.sources" :key="s.id"><td>{{s.system_nm}}</td><td>{{s.db_nm}}</td><td :title="s.version">{{s.vendor}}</td><td>
+    <tbody><tr v-for="s in job.sources" :key="s.id"><td>{{s.system_nm}}</td><td :title="s.connection_label||'직접 입력'">{{s.db_nm}}<small v-if="s.connection_label" class="profileName">{{s.connection_label}}</small></td><td :title="s.version">{{s.vendor}}</td><td>
       <button class="scopeButton" :class="{custom:!!s.dbFilters}" :aria-label="s.db_nm+' DB 조건 설정'" :disabled="!canConnect" @click="filterBox?.open('include',s)">
        <ListFilter/>DB 조건 설정 <small>{{s.dbFilters?'개별':'공통'}}</small>
       </button>
@@ -324,6 +324,7 @@ tr:hover{background:#f6faff}
 .collectionBar span{margin-left:auto}.pending{color:#9b4e0f}
 .dbList{max-height:27%;overflow:auto;border-bottom:1px solid #dce6f0;flex-shrink:0}
 .dbList .hint{padding:12px 0}
+.profileName{display:block;color:#456188;overflow:hidden;text-overflow:ellipsis}
 .dbList .schemaCell{width:49%;max-width:none}
 .schemaButtons{display:flex;flex-wrap:wrap;gap:6px}
 .dbList .scopeButton{height:auto;min-height:30px;font-size:12px;gap:6px;padding:4px 8px;max-width:100%;color:#405d84}

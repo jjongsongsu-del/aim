@@ -56,7 +56,7 @@ export async function testDashboard(send, writer, reviewer, admin, url, db) {
     await p.locator(".noPost").first().waitFor();
     await p.screenshot({ path: ".local/dashboard-empty.png" });
     assert.equal(await p.locator(".community .write").count(), 0);
-    await db.query(`INSERT INTO mdm_db_system(id,name) VALUES(gen_random_uuid(),'고객관리'),(gen_random_uuid(),'정보계'),(gen_random_uuid(),'회계관리');
+    await db.query(`INSERT INTO mdm_db_system(id,name,code) VALUES(gen_random_uuid(),'고객관리','CRM'),(gen_random_uuid(),'정보계','INF'),(gen_random_uuid(),'회계관리','ACC');
  INSERT INTO mdm_database(id,system_id,label,environment,family,vendor,description,host,port,database_nm,account,secret,version,schemas,published_at)
  SELECT gen_random_uuid(),id,name||n,'DEV','RDBMS','POSTGRESQL','','localhost',5432,'test','test','','','["public"]',case when n<4 then now() end FROM mdm_db_system CROSS JOIN generate_series(1,4) n WHERE name='고객관리' OR n=1;
  INSERT INTO mdm_db_object SELECT id,scope,'public',kind,'',kind||i,'{}' FROM mdm_database

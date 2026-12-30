@@ -203,6 +203,7 @@ class SheetApi {
         return ok(sql.queryForList("""
             SELECT w.req_id::text AS "reqId",w.std_div_cd AS "stdDivCd",w.target_cd AS "targetTypeCd",
                    w.word_nm AS "wordNm",w.eng_abbr_nm AS "engAbbrNm",w.apply_type AS "applyType",
+                   CASE WHEN w.target_cd='DOMAIN' THEN w.detail->>'infoType' END AS "infoType",
                    to_char(w.apply_dtm AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "applyDtm"
             FROM mdm_sheet_item i JOIN tbed_word_request w USING(req_id)
             WHERE i.sheet_id IS NULL AND w.status_cd='TEMP' AND w.applicant=? AND mdm_allowed(?,'STANDARD_REQUEST',w.std_div_cd)
@@ -268,6 +269,52 @@ class SheetApi {
         var w=api.saveLine(u,f,null);
         sql.update("INSERT INTO mdm_sheet_item(req_id) VALUES(?::uuid) ON CONFLICT DO NOTHING",w.reqId());
         return ok(contract.row(w));
+    }
+    record InfoType(String dataType,Integer length,Integer scale){}
+    record DomainTypes(Map<String,Object> domain,List<InfoType> additional,boolean stage){}
+    @PostMapping("/domain-types")
+    @Transactional
+    Object domainTypes(Principal u,@RequestBody DomainTypes input){
+        flow.require(u,"writer");
+        check(input.domain!=null && input.additional!=null && !input.additional.isEmpty() && input.additional.size()<500,
+            "인포타입을 2~500개 입력하세요.");
+        input.domain.put("statusCd","TEMP");
+        var f=contract.form("domains",input.domain);
+        check("NEW".equals(f.applyType())&&f.reqId()==null&&f.refWordId()==null&&f.baseId()==null&&f.detail()!=null,
+            "신규 도메인에서만 여러 인포타입을 추가할 수 있습니다.");
+        String div=trim(f.stdDivCd()), name=trim(f.wordNm()), group=f.detail().groupNm;
+        flow.requireDivision(u,div);
+        db.serialize(div);
+        check(flow.isGroupDomain(div,group),"그룹도메인에서만 여러 인포타입을 추가할 수 있습니다.");
+        var catalog=api.entryCatalog("DOMAIN",div,"TEMP",u);
+        var seen=new HashSet<String>();
+        for(var w:catalog.entries.values()){
+            if("DOMAIN".equals(w.targetTypeCd()) && name.equals(w.wordNm()) && group.equals(w.detail().groupNm))
+                seen.add(w.detail().format(name));
+        }
+        var items=new ArrayList<Map<String,Object>>();
+        for(int i=0;i<=input.additional.size();i++){
+            var d=Attributes.parse(f.detail().json());
+            try{
+                if(i>0){
+                    var t=input.additional.get(i-1);
+                    check(t!=null && t.dataType!=null && t.length!=null && t.scale!=null,"데이터타입과 길이를 확인하세요.");
+                    d.dataType=t.dataType;
+                    d.length=t.length;
+                    d.scale=t.scale;
+                    d.autoTerm=false;
+                }
+                check(d.dataType!=null,"데이터타입을 선택하세요.");
+                check(seen.add(d.format(name)),"이미 등록했거나 입력한 인포타입입니다. "+d.format(name));
+                var line=new Form(null,null,null,div,"NEW","TEMP",name,f.engNm(),f.engAbbrNm(),"N",f.wordDesc(),"DOMAIN",d);
+                Word w=input.stage ? api.saveLine(u,line,catalog) : api.saveDraft(u,line,catalog);
+                if(input.stage)sql.update("INSERT INTO mdm_sheet_item(req_id) VALUES(?::uuid)",w.reqId());
+                items.add(contract.row(w));
+            }catch(Invalid e){
+                throw new Invalid(e.p.code(),e.p.key(),(i+1)+"번째 인포타입 · "+e.p.message());
+            }
+        }
+        return ok(Map.of("items",items));
     }
     @PostMapping("/stage-deletions/{resource:words|terms|domains|codes|mixed}")
     @Transactional
@@ -871,7 +918,10 @@ class SheetApi {
         if(kind.equals("WORD"))check(!name.equals(desc)&&Set.of("Y","N").contains(trim(c.classYn)),"설명과 분류어 여부를 확인하세요.");
         db.serialize(div);
         var catalog=new Catalog(db.catalog(div));
-        if(domain)d.infoType=d.format(name);
+        if(domain){
+            flow.requireDomainGroup(div,kind,d);
+            d.infoType=d.format(name);
+        }
         if(kind.equals("TERM")||kind.equals("CODE")&&!d.parts.isEmpty()){
             var parts=catalog.parts(name,d.parts);
             abbr=parts.stream().map(Word::engAbbrNm).collect(java.util.stream.Collectors.joining("_"));

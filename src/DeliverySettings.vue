@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AdminSave from "./AdminSave.vue";
 import { ref, watch } from "vue";
 import { Mail, MessageSquare } from "lucide-vue-next";
 type Config = {
@@ -79,7 +80,7 @@ function save() {
         }}</small>
       </button>
     </div>
-    <form autocomplete="off" @submit.prevent="save">
+    <form data-save-scope autocomplete="off" @submit.prevent="save">
       <div class="source">
         <label
           >사용 방식<select
@@ -205,9 +206,7 @@ function save() {
       </template>
       <div class="actions">
         <button type="button" @click="reset">변경 취소</button
-        ><button class="primary" type="submit">
-          {{ channel === "MAIL" ? "메일" : "메신저" }} 설정 저장
-        </button>
+        ><AdminSave :label="channel === 'MAIL' ? '메일 설정 저장' : '메신저 설정 저장'" class="primary" type="submit" />
       </div>
     </form>
   </div>

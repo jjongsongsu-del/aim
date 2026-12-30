@@ -1,6 +1,11 @@
 import { chromium } from "playwright-core";
 import assert from "node:assert/strict";
 export async function testTermSplit(send, admin, url, db) {
+  const {domainClasses}=await send("session",null,admin);
+  const group=await send("settings/domain-groups",{
+    classId:domainClasses[0].id,name:"순번",type:"INDIVIDUAL",subtype:"IDENTIFIER"
+  },admin);
+  assert.ok((await send("session",null,admin)).domainLinks.some(l=>l.code==="INST"&&l.id===group));
   await db.query(`insert into tbed_word_request(req_id,word_id,std_div_cd,apply_type,status_cd,word_nm,eng_nm,eng_abbr_nm,class_yn,word_desc,applicant,target_cd,current_yn)
     select gen_random_uuid(),gen_random_uuid(),'INST','NEW','APPROVED',name,eng,abbr,flag,eng,'writer','WORD',true from (values
     ('통화','Call','CALL','N'),('통화','Currency','CRRN','N'),('기록','Record','RCRD','N'),

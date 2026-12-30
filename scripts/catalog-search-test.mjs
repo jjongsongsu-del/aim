@@ -18,7 +18,7 @@ export async function testSearch(send,writer,admin,url,db){
   await add("SYNONYM","유사표현","SYNM",{parentId:word});
   const domain=await add("DOMAIN","검색검증도메인","TSDM",{parts:[word],groupNm:"금액",infoType:"검색형식 N18,2",length:18,scale:2,dataType:"NUMBER"});
   await add("TERM","검증용어","A_B",{parts:[word],domainId:domain,infoType:"검색형식 N18,2"});
-  const code=await add("CODE","검색공통코드","ZCM",{category:"COMMON",codeType:"SINGLE",values:[{value:"ZX9",name:"검색값",description:"검증대상",position:1,parent:"",start:"2020-01-01",end:"9999-12-31"}]});
+  const code=await add("CODE","검색공통코드","ZCM",{category:"COMMON",parts:[word],codeType:"SINGLE",values:[{value:"ZX9",name:"검색값",description:"검증대상",position:1,parent:"",start:"2020-01-01",end:"9999-12-31"}]});
   await add("CODE","검색참조코드","ZRF",{category:"COMMON",codeType:"REFERENCE",sources:[code]});
   await add("CODE","검색개별코드","ZIN",{category:"INDIVIDUAL",codeSources:[{tableNm:"T_TEST",columnNm:"COL_TEST",codeId:"TEST99"}]});
   const resources={WORD:"words",TERM:"terms",DOMAIN:"domains",CODE:"codes",FORBIDDEN:"aliases",SYNONYM:"aliases"};
@@ -56,14 +56,16 @@ export async function testSearch(send,writer,admin,url,db){
   await query("WORD","domainNm","검색",[],{},400);
   await query("TERM","custom."+custom,"검색",[],{},400);
   await query("DOMAIN","all","",[rule("length","between","30","15")],{},400);
-  const xlsx=await fetch(url+"export/words?"+params("DOMAIN","wordNm","검색",domainRules),{headers:writer});
+  for(const [kind,keyword,rules,name] of [["DOMAIN","검색",domainRules,"검색검증도메인"],["CODE","검색공통코드",[],"검색공통코드"]]){
+  const xlsx=await fetch(url+"export/words?"+params(kind,"wordNm",keyword,rules),{headers:writer});
   assert.ok(xlsx.ok);
   const names=execFileSync("python",["-c",`import zipfile,io,sys,xml.etree.ElementTree as ET,json
 z=zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read()))
 shared=[''.join(n.itertext()) for n in ET.fromstring(z.read('xl/sharedStrings.xml'))]
-rows=ET.fromstring(z.read('xl/worksheets/sheet1.xml')).findall('.//{*}row')[1:]
+rows=ET.fromstring(z.read('xl/worksheets/sheet1.xml')).findall('.//{*}row')
 print(json.dumps([shared[int(row.findall('{*}c')[2].find('{*}v').text)] for row in rows]))`],{input:Buffer.from(await xlsx.arrayBuffer())});
-  assert.deepEqual(JSON.parse(names.toString()),["검색검증도메인"]);
+  assert.deepEqual(JSON.parse(names.toString()),["도메인명",name]);
+  }
   console.log("PASS six catalog filters, linked data, custom fields, operators, paging, validation and exported rows");
   const browser=await chromium.launch({channel:"chrome"});
   const p=await browser.newPage({viewport:{width:1280,height:720}});
@@ -111,6 +113,27 @@ print(json.dumps([shared[int(row.findall('{*}c')[2].find('{*}v').text)] for row 
       await label("검색어").fill(value);
       await click("조회");
       await count(n);
+      if(tab==="금칙어"||tab==="이음동의어"){
+        const summary=p.locator(".catalogSummary");
+        const forbidden=tab==="금칙어";
+        await p.waitForFunction(()=>document.querySelector("#parentEngAbbrNm")?.value==="SRCH");
+        assert.equal(await summary.getByLabel(tab+"명",{exact:true}).inputValue(),forbidden?"금지표현":"유사표현");
+        assert.equal(await summary.locator("#engAbbrNm").inputValue(),forbidden?"FHBT":"SYNM");
+        assert.equal(await summary.locator("#parentWordNm").inputValue(),"검색검증");
+        assert.equal(await p.locator(".detail .meta, .detail input[placeholder='표준단어 선택']").count(),0);
+        for(const width of [1080,1440]){
+          await p.setViewportSize({width,height:900});
+          const top=async id=>(await summary.locator("#"+id).boundingBox()).y;
+          assert.equal(await top("standardDivision"),await top("wordNm"));
+          assert.equal(await top("engAbbrNm"),await top("engNm"));
+          assert.ok(await top("wordNm")<await top("engNm")&&await top("engNm")<await top("description"));
+          assert.ok(await top("description")<await top("parentWordNm"));
+          assert.equal(await top("parentWordNm"),await top("parentEngAbbrNm"));
+          assert.ok(await summary.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+        }
+        await p.screenshot({path:forbidden?".local/summary-FORBIDDEN.png":".local/summary-SYNONYM.png"});
+        console.log("PASS",tab,"layout and linked word abbreviation");
+      }
     }
     await click("상세검색");
     await label("조건 항목 1").selectOption("length");
@@ -126,6 +149,28 @@ print(json.dumps([shared[int(row.findall('{*}c')[2].find('{*}v').text)] for row 
     await count(1);
     assert.equal(await p.locator("#wordNm").inputValue(),"검색검증도메인");
     await p.locator(".extra .chips").getByText(/검색검증/).waitFor();
+    await click("코드");
+    await label("검색항목").selectOption("wordNm");
+    for(const [name,type] of [["검색공통코드","단일코드"],["검색참조코드","참조코드"],["검색개별코드","해당 없음"]]){
+      await label("검색어").fill(name);
+      await click("조회");
+      await count(1);
+      assert.equal(await p.locator("#wordNm").inputValue(),name);
+      const definition=p.locator(".codeDefinition");
+      const details=p.locator(".codeDefinition + .related");
+      const individual=type==="해당 없음";
+      assert.equal(await definition.getByLabel("코드구분").inputValue(),individual?"개별코드":"공통코드");
+      assert.equal(await definition.getByLabel("코드유형").inputValue(),type);
+      assert.equal(await details.locator("strong").innerText(),individual?"개별코드 연결":"유효값 상세");
+      await details.getByText(individual?"TEST99":"ZX9",{exact:true}).waitFor();
+      if(type==="단일코드"){
+        const parts=p.locator(".extra .related").filter({hasText:"구성 단어 상세"});
+        assert.ok((await parts.boundingBox()).y < (await definition.boundingBox()).y);
+        await details.scrollIntoViewIfNeeded();
+        await p.screenshot({path:".local/code-details.png"});
+      }
+    }
+    console.log("PASS code definition after component words, valid values, references and individual code links");
     assert.deepEqual(errors,[]);
     console.log("PASS six search UIs, Enter, highlighting, multiple filters, favorites and range");
   }catch(e){

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AdminSave from "./AdminSave.vue";
 import { computed, ref, nextTick } from "vue";
 import {
   Workflow,
@@ -748,9 +749,7 @@ async function save(action: string) {
           <button :class="{ picked: preview }" @click="togglePreview">
             <Play />{{ preview ? "설계로 돌아가기" : "경로 미리보기" }}
           </button>
-          <button :disabled="busy" @click="save('draft')">
-            <Save />초안 저장
-          </button>
+          <AdminSave label="초안 저장" :disabled="busy" @click="save('draft')"><Save /></AdminSave>
           <button class="primary" :disabled="busy" @click="save('publish')">
             <Send />게시
           </button>
@@ -818,9 +817,7 @@ async function save(action: string) {
           >
           <div class="tools">
             <strong>대상 {{ members(party.members).length }}명</strong
-            ><button class="primary" @click="save('party')">
-              {{ tabs[party.kind] }} 저장
-            </button>
+            ><AdminSave :label="tabs[party.kind]+' 저장'" class="primary" @click="save('party')" />
           </div>
           <p>
             변경한 구성원은 새 신청부터 적용됩니다. 진행 중인 건은 담당자
@@ -831,7 +828,7 @@ async function save(action: string) {
       <template v-else>
         <div class="wfBar" :inert="busy">
           <select
-            aria-label="설계 표준구분"
+            aria-label="설계 표준사전"
             :value="div"
             @change="change($event, 'div')"
           >

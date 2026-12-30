@@ -20,6 +20,7 @@ const props = withDefaults(
     errors: Record<string, string>;
     prefix?: string;
     splitting?: boolean;
+    additional?: import("./catalog").InfoType[];
   }>(),
   { prefix: "" },
 );
@@ -273,6 +274,7 @@ defineExpose({
   </div>
   <AttributesForm
     ref="attributes"
+    :additional="additional"
     :errors="errors"
     :form="form"
     :items="items"

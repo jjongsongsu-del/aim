@@ -254,15 +254,20 @@ export function useBatch() {
       r.resolved = r.wordNm;
       r.choices = options.filter((c) => c.wordNm === r.wordNm);
       if (force) r.source = undefined;
-      if (!r.explicit) r.applyType = r.choices.length ? "UPDATE" : "NEW";
+      const byType=kind.value==="DOMAIN" && r.extra.데이터타입 && r.extra.길이
+        ? r.choices.filter(c=>c.extra?.데이터타입===r.extra.데이터타입.toUpperCase() &&
+            Number(c.extra.길이)===Number(r.extra.길이)&&Number(c.extra.소수점||0)===Number(r.extra.소수점||0))
+        : undefined;
+      if (!r.explicit) r.applyType = (byType??r.choices).length ? "UPDATE" : "NEW";
       if (r.applyType !== "NEW" && r.choices.length > 1) {
-        const matching = r.choices.filter((c) => c.engAbbrNm === r.engAbbrNm);
+        const matching = byType??r.choices.filter((c) => c.engAbbrNm === r.engAbbrNm);
         if (matching.length === 1) pick(r, matching[0].wordId);
       }
       classify(r);
       if (!r.wordNm) r.error = labels.value[0] + " 필수";
       if (r.applyType === "NEW" && kind.value === "CODE") {
-        r.extra.그룹 ||= "코드";
+        const groups=session.groupsFor(division.value,true);
+        r.extra.그룹 ||= groups.includes("코드")?"코드":groups.length===1?groups[0]:"";
         r.extra.코드구분 ||= "공통";
         r.extra.코드유형 ||= "단일";
       }

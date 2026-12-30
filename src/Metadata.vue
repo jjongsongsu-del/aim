@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AdminSave from "./AdminSave.vue";
 import { ref, computed, onMounted } from "vue";
 import { Database } from "lucide-vue-next";
 import { useSession } from "./session";
@@ -319,7 +320,7 @@ function refine() {
   message.value = "정련 결과를 확인하고 결과 저장을 눌러 주세요.";
 }
 async function generate() {
-  if (!confirm("선택한 표준구분에 중복을 제외한 신청서를 임시저장할까요?"))
+  if (!confirm("선택한 표준사전에 중복을 제외한 신청서를 임시저장할까요?"))
     return;
 
   const byTerm = new Map<string, string[][]>();
@@ -451,9 +452,7 @@ async function generate() {
                   접속 테스트
                 </button></template
               >
-              <button class="primary" @click="run(() => register('save'))">
-                DB 저장</button
-              ><button v-if="id" @click="run(remove)">등록 삭제</button>
+              <AdminSave label="DB 저장" class="primary" @click="run(() => register('save'))" /><button v-if="id" @click="run(remove)">등록 삭제</button>
             </div>
             <div
               class="actions"
@@ -623,20 +622,15 @@ async function generate() {
           </div>
           <div class="actions">
             정련 대상 {{ active.length }}건 · 제외
-            {{ columns.length - active.length }}건<button
+            {{ columns.length - active.length }}건<AdminSave label="기준 저장"
               class="primary"
-              @click="run(() => save())"
-            >
-              기준 저장
-            </button>
+              @click="run(() => save())" />
           </div></template
         >
         <template v-if="tab === 3">
           <div class="actions">
             {{ filtered.length }}건<button @click="refine">정련 실행</button
-            ><button class="primary" @click="run(() => save())">
-              결과 저장
-            </button>
+            ><AdminSave label="결과 저장" class="primary" @click="run(() => save())" />
             <button
               @click="
                 run(() =>
@@ -685,7 +679,7 @@ async function generate() {
           <div class="actions">
             정련완료 {{ active.filter((r) => r[8]).length }}건<select
               v-model="division"
-              aria-label="정련 표준구분"
+              aria-label="정련 표준사전"
               @change="session.selectDivision(division)"
             >
               <option v-for="(v, k) in session.writableDivisions" :value="k">

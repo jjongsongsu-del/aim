@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AdminSave from "./AdminSave.vue";
 import DeliverySettings from "./DeliverySettings.vue";
 import { onMounted, ref } from "vue";
 import { RefreshCw } from "lucide-vue-next";
@@ -87,7 +88,7 @@ function retry(r: Delivery) {
       />
       <details>
         <summary>사용자별 연락처 · {{ data.contacts.length }}명</summary>
-        <div class="contact" v-for="c in data.contacts" :key="c.login">
+        <div data-save-scope class="contact" v-for="c in data.contacts" :key="c.login">
           <span>{{ c.display_nm }} ({{ c.login }})</span>
           <input
             type="email"
@@ -100,7 +101,7 @@ function retry(r: Delivery) {
             v-model.trim="c.messenger"
             maxlength="160"
           />
-          <button @click="refresh('contact', c)">저장</button>
+          <AdminSave @click="refresh('contact', c)" />
         </div>
       </details>
       <h4>발송 내역 · 미처리 우선 최대 200건</h4>

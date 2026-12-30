@@ -123,6 +123,10 @@ class WordRules {
         return null;
     }
     Word conflict(Word w){
+        if(w.targetTypeCd().equals("DOMAIN")){
+            var d=w.detail();
+            return db.domainConflict(w.stdDivCd(),w.wordNm(),w.engAbbrNm(),w.wordId(),w.wordNm(),d.groupNm,d.json());
+        }
         return conflict(w.stdDivCd(),w.wordNm(),w.engAbbrNm(),w.wordId(),w.targetTypeCd(),w.engNm(),w.wordDesc(),false);
     }
 
@@ -137,11 +141,18 @@ class WordRules {
         var pending=db.pendingFor(w.wordId());
         if(pending!=null)throw new Invalid(400,"W0001",message(pending));
     }
-    record Lookup(String stdDivCd,String field,String value,String excludeWordId,String wordNm,String engNm,String wordDesc){}
+    record Lookup(String stdDivCd,String field,String value,String excludeWordId,String wordNm,String engNm,String wordDesc,Attributes domain){}
     @PostMapping("/standard/{resource:words|domains|codes|terms}/availability")
     Object availability(Principal u,@PathVariable String resource,@RequestBody Lookup input){
         String kind=StandardContract.kind(resource,null);
         var rows=exact(u,input,kind);
+        if(kind.equals("DOMAIN")&&!rows.isEmpty()&&input.domain!=null){
+            boolean byName="wordNm".equals(input.field);
+            String name=byName?trim(input.value):trim(input.wordNm);
+            Word hit=db.domainConflict(input.stdDivCd,byName?name:"",byName?"":trim(input.value),
+                trim(input.excludeWordId),name,trim(input.domain.groupNm),input.domain.json());
+            return ok(Map.of("matches",hit==null?List.of():rows,"duplicate",hit!=null,"message",hit==null?"":message(hit)));
+        }
         if(!kind.equals("WORD")){
             String message="";
             if(!rows.isEmpty()){

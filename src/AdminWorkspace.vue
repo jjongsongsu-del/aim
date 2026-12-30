@@ -1,7 +1,10 @@
 <script setup lang="ts">
+import AdminSave from "./AdminSave.vue";
 import { ref, computed, onMounted } from "vue";
 import { Settings, ChevronRight, ArrowLeft } from "lucide-vue-next";
 import { tabs, groups, icons } from "./adminMenu";
+import DictionarySettings from "./DictionarySettings.vue";
+const dictionaries=ref<InstanceType<typeof DictionarySettings>>();
 import RequestTypes from "./RequestTypes.vue";
 const requestTypes=ref<InstanceType<typeof RequestTypes>>();
 import CheckSettings from "./CheckSettings.vue";
@@ -10,6 +13,7 @@ import AccessManager from "./AccessManager.vue";
 const access=ref<InstanceType<typeof AccessManager>>();
 import Metadata from "./Metadata.vue";
 import DatabaseDesk from "./DatabaseDesk.vue";
+import ConnectionManager from "./ConnectionManager.vue";
 import FieldManager from "./FieldManager.vue";
 const manager = ref<InstanceType<typeof FieldManager>>();
 import { useSession } from "./session";
@@ -26,6 +30,7 @@ const message = ref(""),
   ready = ref(false);
 const panel = ref<HTMLDivElement>();
 const database = ref<InstanceType<typeof DatabaseDesk>>();
+const connections=ref<InstanceType<typeof ConnectionManager>>();
 const metadata = ref<InstanceType<typeof Metadata>>();
 const env = ref<any>({ people: [], turns: [], routes: [], templates: [] });
 const tab = ref(props.initialTab??tabs[0]);
@@ -37,8 +42,7 @@ const route = ref({
 });
 const levels = ref<string[][]>([]),
   last = ref("");
-const division = ref({ code: "", label: "" }),
-  source = ref({ system: "", db: "", table: "" });
+const source = ref({ system: "", db: "", table: "" });
 const person = ref({
   login: "",
   name: "",
@@ -73,10 +77,12 @@ function leave() {
   if (pending.value) return false;
   return (
     (requestTypes.value?.leave() ?? true) &&
+    (dictionaries.value?.leave() ?? true) &&
     (checks.value?.leave() ?? true) &&
     (access.value?.leave() ?? true) &&
     (manager.value?.leave() ?? true) &&
     (metadata.value?.canLeave() ?? true) &&
+    (connections.value?.leave() ?? true) &&
     (database.value?.canLeave() ?? true)
   );
 }
@@ -124,13 +130,12 @@ function setAccess(p: {
     save("users/admin", { login: p.login, enabled });
 }
 const pending = ref(false);
-defineExpose({ pending, leave });
+defineExpose({ pending:computed(()=>pending.value||!!dictionaries.value?.saving), leave });
 async function save(action: string, data: any) {
   if (pending.value) return;
   pending.value = true;
   try {
     await session.call("settings/" + action, data);
-    if (action === "division") session.divisions[data.code] = data.label;
     if (action === "users") person.value.password = "";
     env.value = await session.call("settings");
     message.value = "저장했습니다.";
@@ -182,9 +187,12 @@ const roles = {
         </div>
         <RequestTypes v-else-if="tab===tabs[16]" ref="requestTypes" :flows="env.flows" />
         <CheckSettings v-else-if="tab===tabs[15]" ref="checks" />
-        <AccessManager v-else-if="tabs.indexOf(tab)>=11" :key="tab" :mode="tabs.indexOf(tab)-11" :people="env.people" ref="access" @saved="config"/>
+        <DictionarySettings v-else-if="tab===tabs[2] || tab===tabs[17]" ref="dictionaries"
+          :group-mode="tab===tabs[17]" @navigate="selectTab" />
+        <AccessManager v-else-if="tabs.indexOf(tab)>=11 && tabs.indexOf(tab)<=14" :key="tab" :mode="tabs.indexOf(tab)-11" :people="env.people" ref="access" @saved="config"/>
         <Metadata v-else-if="tab === tabs[9]" embedded ref="metadata" />
-        <DatabaseDesk v-else-if="tab === tabs[10]" embedded ref="database" />
+        <ConnectionManager v-else-if="[18,19,20].includes(tabs.indexOf(tab))" :key="tab" :mode="tabs.indexOf(tab)-18" ref="connections" @navigate="selectTab"/>
+        <DatabaseDesk v-else-if="tab === tabs[10]" embedded ref="database" @profiles="selectTab(tabs[20])" />
         <fieldset v-else class="settings" :disabled="pending">
           <p v-if="message" role="status" :class="{ reason: failed }">
             {{ message }}
@@ -217,7 +225,7 @@ const roles = {
             </p>
             <div class="attrs">
               <label
-                >표준구분<select
+                >표준사전<select
                   v-model="route.div"
                   @change="
                     session.selectDivision(route.div);
@@ -281,17 +289,14 @@ const roles = {
                   placeholder="같은 이름으로 저장 시 갱신"
               /></label>
             </div>
-            <button
+            <AdminSave label="결재선 저장"
               class="primary"
               @click="
                 save('route', {
                   ...route,
                   stages: [...levels.map((g) => g.join(',')), last].join('>'),
                 })
-              "
-            >
-              결재선 저장
-            </button>
+              " />
           </template>
           <template v-else-if="tab === tabs[1]">
             <p v-if="!env.turns.length">진행 중인 신청이 없습니다.</p>
@@ -319,26 +324,6 @@ const roles = {
               >
                 담당자 변경
               </button>
-            </div>
-          </template>
-          <template v-else-if="tab === tabs[2]">
-            <div class="chips">
-              <button
-                v-for="(v, k) in session.divisions"
-                @click="division = { code: String(k), label: v }"
-              >
-                {{ k }} · {{ v }}
-              </button>
-            </div>
-            <div class="filters">
-              <input
-                placeholder="코드 (영문 대문자)"
-                maxlength="8"
-                v-model.trim="division.code"
-              /><input
-                placeholder="표준구분명"
-                v-model.trim="division.label"
-              /><button @click="save('division', division)">등록·변경</button>
             </div>
           </template>
           <template v-else-if="tab === tabs[3]">

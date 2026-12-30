@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AdminSave from "./AdminSave.vue";
 import { computed, ref } from "vue";
 import { Plus, ArrowUp, ArrowDown, Save, RotateCcw } from "lucide-vue-next";
 import { controls, type Field, type Schema } from "./customFields";
@@ -109,12 +110,10 @@ async function apply() {
       <button :disabled="!dirty" @click="leave() && load(target)">
         <RotateCcw />취소
       </button>
-      <button class="primary" :disabled="!dirty" @click="apply">
-        <Save />적용
-      </button>
+      <AdminSave class="primary" :disabled="!dirty" @click="apply"><Save /></AdminSave>
     </div>
     <p>
-      모든 표준구분에 적용됩니다. 등록한 순서대로 신청 화면과 조회 목록에 표시됩니다.
+      모든 표준사전에 적용됩니다. 등록한 순서대로 신청 화면과 조회 목록에 표시됩니다.
       사용을 해제해도 저장된 값은 유지됩니다.
     </p>
     <div class="editor">

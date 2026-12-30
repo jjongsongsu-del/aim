@@ -131,8 +131,7 @@ const extraColumns = computed(() =>
   layouts[kind.value].slice(2).filter((c) => {
     if(c==="작업구분")return false;
     if (kind.value !== "CODE" || details.value) return true;
-    if (c === "그룹")
-      return rows.value.some((r) => r.extra.그룹 && r.extra.그룹 !== "코드");
+    if (c === "그룹")return true;
     if (c === "소수점")
       return rows.value.some((r) => r.extra.소수점 && r.extra.소수점 !== "0");
     if (c === "구성단어") return false;
@@ -457,7 +456,7 @@ defineExpose({
                 >
                   <option value="">원본 선택</option>
                   <option v-for="c in r.choices" :value="c.wordId">
-                    {{ c.engAbbrNm }} · {{ c.wordDesc }}
+                    {{ kind==='DOMAIN' ? c.extra?.데이터타입+'('+c.extra?.길이+','+c.extra?.소수점+') · ' : '' }}{{ c.engAbbrNm }} · {{ c.wordDesc }}
                   </option>
                 </select>
               </td>
@@ -586,6 +585,7 @@ defineExpose({
       </datalist>
       <datalist
         v-for="(options, col) in {
+          그룹: session.groupsFor(division,kind==='CODE'),
           데이터타입: [
             'CHAR',
             'VARCHAR',

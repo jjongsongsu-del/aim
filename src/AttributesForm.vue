@@ -4,12 +4,12 @@ import { dictionary, splitTerm } from "./termSplit";
 import DataTable from "./DataTable.vue";
 import CustomSection from "./CustomSection.vue";
 import { computed, ref, watch } from "vue";
-import { useSession } from "./session";
+import { useSession,domainSubtypes,domainTypes } from "./session";
 import {
   type Row,
   type Entry,
+  type InfoType,
   type CodeValue,
-  groups,
   dataTypes,
   codeTypes,
   kinds,
@@ -20,6 +20,7 @@ const props = defineProps<{
   items: Entry[];
   editable: boolean;
   physicalLookup?: boolean;
+  additional?: InfoType[];
 }>();
 const emit = defineEmits<{ changed: []; error: [text: string] }>();
 const session = useSession(),
@@ -28,19 +29,57 @@ const session = useSession(),
 const isTerm = computed(() => kind.value === "TERM"),
   isCode = computed(() => kind.value === "CODE");
 const alias = computed(() => ["FORBIDDEN", "SYNONYM"].includes(kind.value));
+const groups = computed(() => session.groupsFor(props.form.stdDivCd,isCode.value));
+const groupInfo=computed(()=>session.domainGroups.find(g=>g.name===d.value.groupNm && session.domainLinks[props.form.stdDivCd]?.includes(g.id)));
+const selectedRules=computed(()=>groupInfo.value?.rules);
+function applyGroup(){
+  const info=groupInfo.value, rules=info?.rules;
+  if(!props.editable||!rules||props.form.applyType!=="NEW")return;
+  if(info.subtype==="NUMERIC"){
+    d.value.minimum ||= rules.minimum||"";
+    d.value.maximum ||= rules.maximum||"";
+    d.value.unit ||= rules.unit||"";
+    if(!["NUMERIC","NUMBER"].includes(d.value.dataType))d.value.dataType="NUMBER";
+  }
+  if(isCode.value && rules.category && rules.category!=="ANY"&&!d.value.values.length&&!d.value.sources.length&&!d.value.codeSources?.length){
+    d.value.category=rules.category;
+    d.value.codeType=rules.category==="COMMON"?"SINGLE":"";
+    if(rules.category==="INDIVIDUAL")addSource();
+  }
+}
+watch([groups,kind,()=>props.form,()=>props.editable],()=>{
+  if(!props.editable || !["DOMAIN","CODE"].includes(kind.value))return;
+  if(!groups.value.includes(d.value.groupNm)){
+    d.value.groupNm=groups.value.length===1 ? groups.value[0] : "";
+    if(d.value.groupNm)applyGroup();
+  }
+},{immediate:true});
 const words = computed(() =>
   props.items.filter((w) => w.targetTypeCd === "WORD"),
 );
 const byId = (id: string) => props.items.find((w) => w.wordId === id);
 defineExpose({ pickDomain: () => pick("도메인") });
-const info = computed(
-  () =>
-    props.form.wordNm +
-    " " +
-    dataTypes[d.value.dataType] +
-    (d.value.length || "") +
-    (d.value.scale ? "," + d.value.scale : ""),
-);
+const infoName = (t:InfoType) => props.form.wordNm.trim()+" "+dataTypes[t.dataType]+(t.length||"")+(t.scale ? ","+t.scale : "");
+const info = computed(()=>infoName(d.value));
+const multi = computed(()=> props.additional && props.editable && kind.value==="DOMAIN" &&
+  props.form.applyType==="NEW" && !props.form.reqId && !props.form.baseId && groupInfo.value?.type==="GROUP");
+function addType(){
+  const list=props.additional!;
+  const last=list.at(-1)??d.value;
+  list.push({dataType:last.dataType,length:last.length,scale:last.scale});
+  emit("changed");
+}
+const typeErrors=computed(()=>{
+  const seen=new Set([info.value]);
+  return (props.additional??[]).map(t=>{
+    if(!Number.isInteger(t.length)||t.length<1)return "데이터길이는 양의 정수로 입력하세요.";
+    if(!Number.isInteger(t.scale)||t.scale<0||t.scale>=t.length)return "소수점길이는 0 이상, 데이터길이 미만이어야 합니다.";
+    const name=infoName(t);
+    if(seen.has(name))return "위에 입력한 인포타입과 중복됩니다.";
+    seen.add(name);
+    return "";
+  });
+});
 const recommended = computed(() =>
   d.value.parts.map((id) => byId(id)?.engAbbrNm).join("_"),
 );
@@ -230,6 +269,15 @@ async function pick(label: string) {
   dialog.value?.showModal();
 }
 const selectedParts = computed(() => d.value.parts.map((id) => byId(id)));
+const codeTypeLabel = computed(() =>
+  d.value.category === "INDIVIDUAL" ? "해당 없음" :
+    codeTypes[d.value.codeType as keyof typeof codeTypes] || "–",
+);
+const valueColumns = computed(() => [
+  "유효값", "유효값명",
+  ...(d.value.codeType === "TREE" ? ["코드 경로", "상위 유효값", "상위값명"] : []),
+  "순서", "설명", "시작일", "종료일",
+]);
 const codeRows = computed(() => {
   const list = (
     ["REFERENCE", "MERGE"].includes(d.value.codeType)
@@ -258,6 +306,11 @@ const codeRows = computed(() => {
     list.sort((a, b) =>
       path(a).localeCompare(path(b), "ko", { numeric: true }),
     );
+  if (props.physicalLookup) return list.map((v) => [
+    v.value, v.name,
+    ...(d.value.codeType === "TREE" ? [path(v), v.parent || "–", dict.get(v.parent)?.name || "–"] : []),
+    v.position, v.description, v.start, v.end,
+  ]);
   return list.map((v) => [
     path(v),
     v.name,
@@ -522,6 +575,8 @@ const links = computed(() =>
           <label
             >도메인그룹 *<select
               v-model="d.groupNm"
+              :disabled="!!additional?.length"
+              @change="applyGroup"
               :aria-invalid="!!errors.groupNm"
             >
               <option value="">선택</option>
@@ -530,6 +585,17 @@ const links = computed(() =>
           >
           <label>인포타입명<input readonly :value="info" /></label>
         </fieldset>
+        <div class="ruleSummary" v-if="groupInfo && editable">
+          {{domainTypes[groupInfo.type]}} · {{domainSubtypes[groupInfo.subtype]}}
+          <span v-if="selectedRules?.currency">통화 {{selectedRules.currency}}</span>
+          <span v-if="selectedRules?.category==='COMMON'">공통코드</span>
+          <span v-if="selectedRules?.category==='INDIVIDUAL'">개별코드</span>
+          <span v-for="(format,i) in selectedRules?.formats" :key="i">{{format.kind==='REGEX'?'정규식':'패턴'}} {{format.value}}</span>
+        </div>
+        <div v-if="multi" class="infoActions">
+          <strong>인포타입 {{additional!.length+1}}개</strong>
+          <button type="button" :disabled="additional!.length>=499" @click="addType">＋ 인포타입 추가</button>
+        </div>
         <fieldset :disabled="!editable" class="attrs triples">
           <label
             >데이터타입 *<select v-model="d.dataType" @change="d.scale = 0">
@@ -551,6 +617,28 @@ const links = computed(() =>
               v-model.number="d.scale"
               :aria-invalid="!!errors.scale"
           /></label>
+        </fieldset>
+        <template v-if="additional?.length">
+          <div v-for="(t,i) in additional" :key="i" class="extraInfo">
+            <div class="infoActions">
+              <strong>{{i+2}}. {{infoName(t)}}</strong>
+              <button type="button" :aria-label="(i+2)+'번째 인포타입 삭제'" @click="additional.splice(i,1);emit('changed')">삭제</button>
+            </div>
+            <fieldset class="attrs triples">
+              <label>데이터타입 *<select v-model="t.dataType" @change="t.scale=0" :aria-label="(i+2)+'번째 데이터타입'">
+                <option v-for="(_,k) in dataTypes">{{k}}</option>
+              </select></label>
+              <label>데이터길이 *<input type="number" min="1" v-model.number="t.length" :aria-label="(i+2)+'번째 데이터길이'"></label>
+              <label>소수점길이<input type="number" min="0" v-model.number="t.scale" :aria-label="(i+2)+'번째 소수점길이'"
+                :disabled="!['NUMBER','NUMERIC'].includes(t.dataType)"></label>
+            </fieldset>
+            <small v-if="typeErrors[i]" role="alert">{{typeErrors[i]}}</small>
+          </div>
+          <p class="ruleSummary">나머지 속성은 공통으로 적용하며, 저장 후 인포타입별로 수정할 수 있습니다.
+            <span v-if="d.autoTerm">용어 자동등록은 첫 인포타입에만 적용됩니다.</span>
+          </p>
+        </template>
+        <fieldset :disabled="!editable" class="attrs triples">
           <label>단위<input v-model="d.unit" /></label>
           <label>최소값<input v-model="d.minimum" /></label>
           <label>최대값<input v-model="d.maximum" /></label>
@@ -639,7 +727,25 @@ const links = computed(() =>
           </button>
         </fieldset>
       </template>
-      <template v-if="isCode">
+      <template v-if="isCode && physicalLookup">
+        <div class="subtitle">코드 정의</div>
+        <div class="codeDefinition">
+          <label>코드구분<input readonly :value="d.category === 'INDIVIDUAL' ? '개별코드' : '공통코드'" /></label>
+          <label>코드유형<input readonly :value="codeTypeLabel" /></label>
+        </div>
+        <DataTable v-if="d.category === 'INDIVIDUAL'" title="개별코드 연결"
+          :columns="['코드테이블','코드컬럼','코드ID','시스템명','DB명']"
+          :rows="d.codeSources.map(s=>[s.tableNm,s.columnNm,s.codeId,s.systemNm,s.dbNm])" />
+        <template v-else>
+          <DataTable :key="d.codeType" title="유효값 상세" :columns="valueColumns" :rows="codeRows" />
+          <div v-if="['REFERENCE','MERGE'].includes(d.codeType)" class="chips">
+            원본 코드
+            <span v-for="id in d.sources" :key="id">{{ byId(id)?.wordNm || "만료" }}</span>
+          </div>
+          <p v-if="resolvedError" role="alert">{{ resolvedError }}</p>
+        </template>
+      </template>
+      <template v-else-if="isCode">
         <div class="subtitle">코드 정의</div>
         <fieldset class="attrs" :disabled="!editable">
           <label
@@ -859,8 +965,16 @@ const links = computed(() =>
   </div>
 </template>
 <style scoped>
+.infoActions {display:flex;align-items:center;justify-content:space-between;gap:8px;margin:6px 0;color:#214d83;font-size:13px;overflow-wrap:anywhere}
+.infoActions button {flex-shrink:0}
+.extraInfo {padding:4px 10px 10px;border:1px solid #cdddee;border-radius:6px;background:#f6faff;margin:8px 0}
+.extraInfo small {color:#af2737;display:block;margin-top:6px}
 .physicalLookup { display: flex; flex-direction: column; }
+.ruleSummary {display:flex;flex-wrap:wrap;gap:10px;color:#305785;font-size:12px;overflow-wrap:anywhere;margin:6px 0}
 .physicalLookup > .customSection { order: 1; }
+.codeDefinition { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
+.codeDefinition label { display:grid; gap:5px; min-width:0; font-size:13px; color:#445167; font-weight:600; }
+.codeDefinition input { width:100%; min-width:0; font-weight:400; }
 .wordLinks {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

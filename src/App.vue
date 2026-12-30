@@ -17,10 +17,14 @@ import StandardReports from "./StandardReports.vue";
 import {active} from "./customFields";
 import { computed, ref, onMounted, onActivated, onDeactivated, onUnmounted, watch } from "vue";
 import { AgGridVue } from "ag-grid-vue3";
+import {domainRows, domainKey, groupHeading, domainNameCell, type DomainNode} from "./domainTree";
+import "./domainTree.css";
+import { requestName } from "./catalog";
 import {
   themeQuartz,
   type ColDef,
   type CellClickedEvent,
+  type ICellRendererParams,
   type GridApi,
 } from "ag-grid-community";
 import {
@@ -44,6 +48,7 @@ import {
 } from "lucide-vue-next";
 import EntryFields from "./EntryFields.vue";
 import CatalogSummary from "./CatalogSummary.vue";
+import CustomSection from "./CustomSection.vue";
 import CatalogFilters from "./CatalogFilters.vue";
 import {emptySearch,highlightCells,type Criteria} from "./catalogSearch";
 import AttributesForm from "./AttributesForm.vue";
@@ -75,7 +80,6 @@ import {
   type Impact,
   attributes,
   kinds,
-  groups,
   codeTypes,
   resources,
   warnings,
@@ -112,7 +116,7 @@ const catalogKind = computed<Kind>(() =>
 );
 const filters = computed(() =>
   target.value === "DOMAIN"
-    ? Object.fromEntries(groups.map((g) => [g, g]))
+    ? Object.fromEntries(session.groupsFor(session.standard).map((g) => [g, g]))
     : target.value === "CODE"
       ? { COMMON: "공통코드", INDIVIDUAL: "개별코드", ...codeTypes }
       : {},
@@ -197,12 +201,21 @@ function openStandard(result: { kind: Kind; reqId: string; listPage: number }) {
       choose();
       throw Error("표준 목록이 변경되었습니다. 통합검색에서 다시 조회하세요.");
     }
-    gridApi?.ensureIndexVisible(rows.value.findIndex(r => r.reqId === result.reqId));
+    requestAnimationFrame(()=>gridApi?.ensureIndexVisible(gridRows.value.findIndex(r => r.reqId === result.reqId)));
   });
 }
 let version = 0;
+const loadingCatalog=ref(false);
 async function catalog() {
   const v = ++version;
+  loadingCatalog.value=true;
+  try {
+    await readCatalog(v);
+  } finally {
+    if(v===version)loadingCatalog.value=false;
+  }
+}
+async function readCatalog(v:number){
   const data = await session.call(
     "standard/search?stdDivCd=" + form.value.stdDivCd,
   );
@@ -326,6 +339,8 @@ const empty = (): Row => ({
   applyType: "NEW",
 });
 const form = ref<Row>(empty());
+const additional = ref<import("./catalog").InfoType[]>([]);
+watch(form,()=>{additional.value=[];},{flush:"sync"});
 
 const nameChecked = ref(false);
 const writer = computed(() => session.canRequest);
@@ -422,7 +437,7 @@ function stageDeletions(){
     notify("삭제 신청 "+result.count+"건을 신청대기에 추가했습니다. 표준 신청에서 신청서를 작성하세요.");
   });
 }
-const showSummary = computed(() => view.value === "words" && !alias.value);
+const showSummary = computed(() => view.value === "words");
 const expandedKinds = ref(new Set<Kind>());
 const customColumns = computed<ColDef<Row>[]>(() =>
   active(session.schemas[catalogKind.value]).map(f => ({
@@ -458,17 +473,43 @@ function revealCustomColumns() {
       gridApi.ensureColumnVisible(customColumns.value[0].colId!, "start");
   });
 }
+const domainList=computed(()=>view.value==="words"&&target.value==="DOMAIN");
+const treeView=computed(()=>domainList.value&&!deleting.value);
+const expandedDomains=ref(new Set<string>());
+const collapsedBranches=ref(new Set<string>());
+function domainType(r:Row){
+  return session.domainGroups.find(g=>g.name===r.detail.groupNm&&session.domainLinks[r.stdDivCd]?.includes(g.id))?.type;
+}
+function toggleBranch(key:string){
+  anchor=null;
+  const branches=collapsedBranches.value;
+  if(branches.has(key))branches.delete(key);
+  else branches.add(key);
+}
+const renderHeading=(p:ICellRendererParams<DomainNode>)=>groupHeading(p,toggleBranch,divisions.value);
+const gridRows=computed<DomainNode[]>(()=>treeView.value
+  ? domainRows(rows.value,expandedDomains.value,selected.value,domainType,collapsedBranches.value) : rows.value);
+const isHeading=({rowNode}:{rowNode:{data?:DomainNode}})=>{
+  const level=rowNode.data?.tree?.level;
+  return level==="type"||level==="group";
+};
+function pickedRow({data}:{data?:DomainNode}){
+  if(!data)return false;
+  if(deleting.value)return marked(data);
+  if(data.tree?.level==="name")return !data.tree.expanded&&data.tree.source.reqId===selected.value;
+  return data.reqId===selected.value;
+}
 const columns = computed<ColDef<Row>[]>(
   () =>
     [
       ...(deleting.value?[deletionColumn]:[]),
-      {
+      ...(treeView.value ? [] : [{
         headerName: "표준구분",
         field: "stdDivCd",
         pinned: showCustom.value ? "left" : null,
-        valueFormatter: (p) => divisions.value[p.value],
+        valueFormatter: (p:{value:string}) => divisions.value[p.value],
         minWidth: 112,
-      },
+      }]),
       ...(target.value === ""
         ? [
             {
@@ -480,8 +521,11 @@ const columns = computed<ColDef<Row>[]>(
           ]
         : []),
       {
-        headerName: target.value && target.value!=="CODE" ? kinds[target.value]+"명" : "항목명",
+        headerName: target.value === "CODE" && view.value === "words" ? "도메인명"
+          : target.value && target.value !== "CODE" ? kinds[target.value] + "명" : "항목명",
         field: "wordNm",
+        ...(view.value!=="words" ? {valueFormatter:({data}:{data?:Row})=>data?requestName(data):""} : {}),
+        ...(treeView.value ? {minWidth:190,cellRenderer:(p:ICellRendererParams<DomainNode>)=>domainNameCell(p,renderer.value)} : {}),
         pinned: showCustom.value ? "left" : null,
         cellClass: "strong",
         flex: 1.3,
@@ -494,7 +538,9 @@ const columns = computed<ColDef<Row>[]>(
                   {
                     headerName: "인포타입명",
                     field: "detail.infoType",
-                    minWidth: 118,
+                    minWidth:treeView.value?150:118,
+                    ...(treeView.value ? {valueFormatter:({data,value}:{data?:DomainNode;value:string})=>
+                      data?.tree?.level==="name" && data.tree.count>1 ? "인포타입 "+data.tree.count+"개" : value} : {}),
                   },
                 ]),
             { headerName: "영문약어명", field: "engAbbrNm", minWidth: 103 },
@@ -580,8 +626,16 @@ function selectCell(e: CellClickedEvent<Row>) {
       .catch(() => (error.value = "클립보드 권한을 확인하세요."));
     return;
   }
+  const tree=(e.data as DomainNode|undefined)?.tree;
+  if(tree?.level==="name"){
+    if(!leave())return;
+    if(tree.expanded)expandedDomains.value.delete(tree.key);
+    else expandedDomains.value.add(tree.key);
+    choose(tree.source);
+    return;
+  }
   if (e.data?.reqId !== selected.value && leave()) {
-    choose(e.data);
+    choose(tree?.source??e.data);
     e.api.redrawRows();
   }
   anchor = { row: e.rowIndex, col };
@@ -653,10 +707,17 @@ async function load(id?: string, preserveForm = false) {
       ? "standard/" + resources[catalogKind.value]
       : "approval/" + view.value;
   const data = await session.call(
-    endpoint + "?" + params() + "&page=" + page.value,
+    endpoint + "?" + params() + "&page=" + page.value +
+      (domainList.value ? "&domainTree=true"+(id?"&focus="+encodeURIComponent(id):"") : ""),
   );
   if (version !== listVersion) return;
   rows.value = data.content;
+  if(domainList.value){
+    collapsedBranches.value.clear();
+    page.value=data.pageIndex;
+    const focus=rows.value.find(r=>r.reqId===id);
+    if(focus)expandedDomains.value.add(domainKey(focus));
+  }
   total.value = data.totalElements;
   if (page.value > 0 && !rows.value.length) {
     page.value--;
@@ -679,6 +740,7 @@ watch(
   () => session.standard,
   () => {
     if (!session.token || board.value || busy.value || desk.value || !["words","editor","pending"].includes(props.page)) return;
+    if(target.value==="DOMAIN" && !session.groupsFor(session.standard).includes(group.value))group.value="";
     page.value = 0;
     const keep = dirty.value || (edit.value && !selected.value);
     if (keep && !dirty.value && !selected.value)
@@ -876,6 +938,15 @@ function discard() {
 function save(state: string) {
   const f = form.value;
   run(async () => {
+    const extra=additional.value;
+    if(extra.length){
+      if(f.targetTypeCd!=="DOMAIN"||f.applyType!=="NEW"||f.reqId||f.baseId)
+        throw Error("신규 그룹도메인에서만 인포타입을 추가할 수 있습니다.");
+      extra.forEach((t,i)=>{
+        if(!Number.isInteger(t.length)||t.length<1||!Number.isInteger(t.scale)||t.scale<0||t.scale>=t.length)
+          throw Error((i+2)+"번째 인포타입의 데이터길이와 소수점길이를 확인하세요.");
+      });
+    }
     errors.value = f.applyType === "DELETE" ? {} : entryErrors(f,state === "APPLIED",items.value);
     if (Object.keys(errors.value).length)
       throw Error(Object.values(errors.value).join("\n"));
@@ -895,7 +966,9 @@ function save(state: string) {
       )
         return;
     }
-    const result = await session.call(
+    const result = extra.length
+      ? (await session.call("sheets/domain-types",{domain:f,additional:extra,stage:state==="APPLIED"})).items[0]
+      : await session.call(
       state === "TEMP"
         ? "standard/" + resource.value + "/apply"
         : "sheets/add/" + resource.value,
@@ -919,7 +992,8 @@ function save(state: string) {
     }
     await catalog();
     notify(
-      state === "TEMP" ? "임시저장했습니다." : f.staged ? "신청서 항목을 수정했습니다." : "신청대기에 추가했습니다.",
+      (extra.length ? "인포타입 "+(extra.length+1)+"건을 " : "")+
+      (state === "TEMP" ? "임시저장했습니다." : f.staged ? "신청서 항목을 수정했습니다." : "신청대기에 추가했습니다."),
     );
   });
 }
@@ -1094,6 +1168,7 @@ onUnmounted(()=>clearTimeout(timer));
         @pending="emit('navigate','pending')" @inbox="emit('inbox')"
         @schemas="emit('navigate','db',{system:$event})" @sync="emit('navigate','sync')" @batch="emit('navigate','batch')" />
       <DatabaseDesk v-else-if="database" embedded inventory ref="dbDesk" :key="session.canAdmin?'admin':session.accessVersion"
+        @profiles="emit('navigate','admin:DB연결정보 관리')"
         :initial-system="props.initial?.system" :initial-history="props.page==='sync'" :initial-family="family"
         :initial-id="props.initial?.databaseId" :initial-scope="props.initial?.scope" />
       <GenerationDesk v-else-if="generationOpen" ref="generationPanel" />
@@ -1156,7 +1231,7 @@ onUnmounted(()=>clearTimeout(timer));
                       : "결재 항목"
                 }}
               </h2>
-              <b>{{ total.toLocaleString() }}건</b>
+              <b :title="domainList ? '표준사전과 도메인그룹별 도메인명 기준' : undefined">{{ total.toLocaleString() }}건</b>
               <div v-if="deleting" class="end">
                 <button @click="stopDeletion"><X/>취소</button>
                 <button class="primary" :disabled="!deletions.size||busy||deletions.size>500||!deletionImpacts?.ready" @click="stageDeletions">
@@ -1272,18 +1347,20 @@ onUnmounted(()=>clearTimeout(timer));
               class="grid"
               :theme="theme"
               :columnDefs="columns"
-              :rowData="rows"
+              :rowData="gridRows"
+              :isFullWidthRow="isHeading"
+              :fullWidthCellRenderer="renderHeading"
               :defaultColDef="{
                 cellRenderer: renderer,
                 flex: 1,
                 minWidth: 95,
-                sortable: true,
+                sortable: !treeView,
                 resizable: true,
               }"
               :rowHeight="41"
               :headerHeight="39"
               :getRowId="(p) => p.data.reqId!"
-              :rowClassRules="{ picked: (p) => deleting ? !!p.data && marked(p.data) : p.data?.reqId === selected }"
+              :rowClassRules="{ picked: pickedRow }"
               :enableCellTextSelection="true"
               :ensureDomOrder="true"
               :localeText="{ noRowsToShow: '조회된 데이터가 없습니다.' }"
@@ -1562,7 +1639,7 @@ onUnmounted(()=>clearTimeout(timer));
                         form.detail.classifiers = [];
                         form.detail.parentId = '';
                       "
-                      :disabled="!editable || form.applyType !== 'NEW'"
+                      :disabled="!editable || form.applyType !== 'NEW' || !!additional.length"
                     >
                       <option v-for="(d, k) in edit ? session.writableDivisions : divisions" :value="k">
                         {{ d }}
@@ -1573,7 +1650,7 @@ onUnmounted(()=>clearTimeout(timer));
                       aria-label="표준대상"
                       :value="kind"
                       :disabled="
-                        !editable || !!selected || form.applyType !== 'NEW'
+                        !editable || !!selected || form.applyType !== 'NEW' || !!additional.length
                       "
                       @change="
                         changeKind(
@@ -1600,11 +1677,13 @@ onUnmounted(()=>clearTimeout(timer));
                 </div>
                 <template v-if="showSummary">
                   <CatalogSummary :form="form" :items="items" />
-                  <AttributesForm :form="form" :items="items" :editable="false" :errors="errors"
+                  <CustomSection v-if="alias" :schema="session.schemas[kind]" :values="form.detail.custom" :editable="false" />
+                  <AttributesForm v-else :form="form" :items="items" :editable="false" :errors="errors"
                     :physical-lookup="kind === 'CODE' || kind === 'DOMAIN'" @error="error=$event"/>
                 </template>
                 <EntryFields v-else ref="entryFields" :form="form" :items="items" :editable="editable" :errors="errors"
-                  v-model:name-checked="nameChecked" :splitting="termSplit?.busy" @split="termSplit?.split()" @verify="verifyName()"
+                  :additional="additional"
+                  v-model:name-checked="nameChecked" :splitting="loadingCatalog || termSplit?.busy" @split="termSplit?.split()" @verify="verifyName()"
                   @changed="dirty=true" @error="error=$event">
                   <TermSplit v-if="editable && kind==='TERM'" ref="termSplit" :items="items" :form="form"
                     @changed="dirty=true; errors={}" @added="items.push($event)" />

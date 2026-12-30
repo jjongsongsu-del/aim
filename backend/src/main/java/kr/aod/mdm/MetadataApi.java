@@ -58,7 +58,7 @@ class MetadataApi {
             return Base64.getEncoder().encodeToString(java.nio.ByteBuffer.allocate(12+encrypted.length).put(aes.getIV()).put(encrypted).array());
         }catch(Exception e){throw new Invalid(400,"META_KEY","서버의 MDM_META_KEY(32바이트 Base64) 설정을 확인하세요.");}
     }
-    String url(Source s){
+    void checkEndpoint(Source s){
         check(s.host!=null&&s.host.matches("[A-Za-z0-9.-]+")&&s.database!=null&&s.database.matches("[A-Za-z0-9_$-]+")&&s.port>0&&s.port<=65535&&!trim(s.account).isBlank(),"접속 정보를 확인하세요.");
         String endpoint=s.host+":"+s.port;
         String allowed=System.getenv("MDM_META_HOSTS");
@@ -66,6 +66,10 @@ class MetadataApi {
             check(Arrays.stream(allowed.split(",")).map(String::strip).anyMatch(endpoint::equalsIgnoreCase),
                 "운영자가 설정한 DB 접속 범위에 포함되지 않는 주소입니다. MDM_META_HOSTS 설정을 확인하세요.");
         }
+    }
+    String url(Source s){
+        checkEndpoint(s);
+        String endpoint=s.host+":"+s.port;
         return switch(s.vendor){
             case "PostgreSQL"->"jdbc:postgresql://"+endpoint+"/"+s.database+"?connectTimeout=8&socketTimeout=60";
             case "Oracle"->"jdbc:oracle:thin:@//"+endpoint+"/"+s.database;
