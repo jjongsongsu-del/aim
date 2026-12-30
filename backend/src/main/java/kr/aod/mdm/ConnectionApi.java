@@ -41,9 +41,16 @@ class ConnectionApi {
     Object drivers(Principal u){
         flow.require(u,"admin");
         var drivers=db.query(DRIVERS+" ORDER BY lower(j.name),j.id",this::definition);
-        return ok(Map.of("drivers",drivers.stream().map(d->
+        return ok(Map.of("urlOptionKeys",JdbcAddress.OPTIONS,"drivers",drivers.stream().map(d->
             Map.of("driver",d,"state",libraries.state(d),"template",JdbcAddress.template(d),
                 "libraries",libraries.libraries(d),"linked",libraries.linked(d))).toList()));
+    }
+    @GetMapping("/drivers/{id}/properties")
+    Object driverProperties(Principal u,@PathVariable String id){
+        flow.require(u,"admin");
+        var d=driver(id,false);
+        check(!d.id().equals("aim-mongo"),"JDBC 드라이버를 선택하세요.");
+        return ok(JdbcPropertyCatalog.lookup(libraries,d));
     }
     @GetMapping("/drivers/files")
     Object files(Principal u){
@@ -138,14 +145,17 @@ class ConnectionApi {
 
     record Input(UUID id,String label,String driver,String family,String version,String host,int port,String database,
                  String account,String password,String charset,Map<String,String> properties,Long revision,
-                 String jdbcUrl,Map<String,String> parameters){}
+                 String jdbcUrl,Map<String,String> parameters,String vendor,String template){
+        String vendor(Definition d){return vendor==null?d.vendor():trim(vendor);}
+        String template(Definition d){return template==null?d.template():trim(template);}
+    }
     record Link(UUID id,Source source,String family,String version,SchemaReader.Connector connector){}
     @GetMapping("/connections")
     Object profiles(Principal u){
         flow.require(u,"admin");
         var rows=db.queryForList("""
             SELECT c.id,c.label,c.driver_id AS driver,c.family,c.version,c.host,c.port,c.database_nm AS database,
-                   c.account,c.charset,c.properties::text,c.tested_at,c.revision,j.name AS driver_name,j.vendor,
+                   c.account,c.charset,c.properties::text,c.tested_at,c.revision,j.name AS driver_name,c.vendor,c.url_template AS template,
                    c.jdbc_url AS "jdbcUrl", c.parameters::text,
                    (SELECT count(*) FROM mdm_database d WHERE d.connection_id=c.id AND d.retired_at IS NULL) AS uses,
                    (SELECT count(DISTINCT job) FROM mdm_generation_source s WHERE s.connection_id=c.id) AS jobs
@@ -174,7 +184,8 @@ class ConnectionApi {
                 r.getString("host"),r.getInt("port"),r.getString("database_nm"),r.getString("account"),r.getString("secret"),
                 r.getString("charset"),json.readValue(r.getString("properties"),new tools.jackson.core.type.TypeReference<Map<String,String>>(){}),
                 r.getLong("revision"),r.getString("jdbc_url"),
-                json.readValue(r.getString("parameters"),new tools.jackson.core.type.TypeReference<Map<String,String>>(){})),id);
+                json.readValue(r.getString("parameters"),new tools.jackson.core.type.TypeReference<Map<String,String>>(){}),
+                r.getString("vendor"),r.getString("url_template")),id);
         check(!rows.isEmpty(),"등록된 연결정보를 선택하세요.");
         return rows.getFirst();
     }
@@ -184,7 +195,7 @@ class ConnectionApi {
         return link(id,c,meta.secret(c.password,id,false),d,JdbcAddress.resolve(d,c));
     }
     private Link link(UUID id,Input c,String password,Definition driver,JdbcAddress address){
-        var s=new Source(id,c.label,driver.vendor(),address.host(),address.port(),address.database(),c.account,password);
+        var s=new Source(id,c.label,c.vendor(driver),address.host(),address.port(),address.database(),c.account,password);
         meta.checkEndpoint(s);
         if(driver.id().equals("aim-mongo")){
             check(c.properties.isEmpty()&&trim(c.charset).isEmpty(),"MongoDB 네이티브 연결은 JDBC 속성을 지원하지 않습니다.");
@@ -195,22 +206,22 @@ class ConnectionApi {
         check(c.properties.size()<=40,"연결 속성은 40개 이하로 입력하세요.");
         for(var p:c.properties.entrySet()){
             String key=p.getKey(),val=p.getValue();
-            check(key.matches("[A-Za-z][A-Za-z0-9_.-]{0,63}")&&val!=null&&val.length()<=500
-                &&!key.matches("(?i).*(password|passwd|pwd|secret|token|credential|user|url|host|port|factory|class|library|plugin|init|script|socket|file|path|deserial|interceptor|logger|provider|load|key).*"),
+            check(JdbcPropertyCatalog.allowed(key)&&val!=null&&val.length()<=500,
                 "인증, 주소 또는 실행 관련 속성은 추가할 수 없습니다. "+key);
-            props.setProperty(key,val);
+            if(!address.hasOption(key))props.setProperty(key,val);
         }
         if(!trim(c.charset).isEmpty()){
             check(c.charset.matches("[a-zA-Z0-9_.-]{1,50}"),"언어셋을 확인하세요.");
-            props.setProperty("characterEncoding",c.charset);
+            if(!address.hasOption("characterEncoding"))props.setProperty("characterEncoding",c.charset);
         }
         props.setProperty("user",c.account);
         props.setProperty("password",password);
-        props.putIfAbsent("loginTimeout","8");
+        if(!address.hasOption("loginTimeout"))props.putIfAbsent("loginTimeout","8");
         if(url.startsWith("jdbc:postgresql:")){
-            props.putIfAbsent("connectTimeout","8");
-            props.putIfAbsent("socketTimeout","60");
-        }else if(url.startsWith("jdbc:mysql:")||url.startsWith("jdbc:mariadb:"))props.putIfAbsent("connectTimeout","8000");
+            if(!address.hasOption("connectTimeout"))props.putIfAbsent("connectTimeout","8");
+            if(!address.hasOption("socketTimeout"))props.putIfAbsent("socketTimeout","60");
+        }else if((url.startsWith("jdbc:mysql:")||url.startsWith("jdbc:mariadb:"))&&!address.hasOption("connectTimeout"))
+            props.putIfAbsent("connectTimeout","8000");
         return new Link(id,s,c.family,c.version,()->{
             try{
                 var conn=libraries.driver(driver).connect(url,props);
@@ -222,6 +233,15 @@ class ConnectionApi {
             }
         });
     }
+    // Resolve only the address. Preview never opens a target connection or reads a saved password.
+    @PostMapping("/connections/parse")
+    Object parseConnection(Principal u,@RequestBody Input input){
+        flow.require(u,"admin");
+        check(!trim(input.jdbcUrl()).isEmpty(),"JDBC 연결 URL을 입력하세요.");
+        var address=JdbcAddress.resolve(driver(input.driver(),false),input);
+        return ok(Map.of("host",address.host(),"port",address.port(),"database",address.database(),
+            "parameters",address.parameters(),"options",address.options()));
+    }
     @PostMapping("/connections/{action:test|save}")
     @Transactional
     Object register(Principal u,@PathVariable String action,@RequestBody Input c){
@@ -229,6 +249,9 @@ class ConnectionApi {
         boolean save="save".equals(action);
         var driver=driver(c.driver,save);
         String family=driver.category();
+        String vendor=c.vendor(driver),template=c.template(driver);
+        check(!vendor.isBlank()&&vendor.length()<=100,"DB 종류를 100자 이내로 입력하세요.");
+        check(driver.id().equals("aim-mongo")==vendor.equals("MongoDB"),"MongoDB 전용 드라이버를 선택하세요.");
         check(!trim(c.label).isEmpty()&&c.label.length()<=100&&c.properties!=null
             &&(family.equals(c.family)||"RDBMS".equals(c.family)&&!"NOSQL".equals(family)),
             "연결정보명과 드라이버의 DB 유형을 확인하세요.");
@@ -241,7 +264,8 @@ class ConnectionApi {
             fresh(old.revision.equals(c.revision));
             boolean same=old.driver.equals(c.driver)&&old.host.equals(addr.host())&&old.port==addr.port()
                 &&old.database.equals(addr.database())&&old.account.equals(c.account)&&old.family.equals(family)
-                &&old.jdbcUrl.equals(direct)&&old.parameters.equals(addr.parameters());
+                &&old.jdbcUrl.equals(direct)&&old.parameters.equals(addr.parameters())&&old.template.equals(template);
+            check(old.vendor.equals(vendor)||!inUse(id),"사용 중인 DB 종류는 복사 후 변경하세요.");
             check(same||!inUse(id),"사용 중인 접속 대상은 변경할 수 없습니다. 새 연결정보를 등록하세요.");
             if(trim(password).isEmpty()){
                 check(same&&old.properties.equals(c.properties)&&old.charset.equals(trim(c.charset)),"접속 설정을 변경하면 비밀번호를 다시 입력하세요.");
@@ -249,20 +273,19 @@ class ConnectionApi {
             }
         }
         check(!trim(password).isEmpty(),"비밀번호를 입력하세요.");
-        check(driver.id().equals("aim-mongo")==driver.vendor().equals("MongoDB"),"MongoDB 전용 드라이버를 선택하세요.");
         var target=link(id,c,password,driver,addr);
         var probe=reader.read(target.source,Set.of(),null,null,target.connector);
         if(!save)return ok(probe);
         String version=trim(c.version).isEmpty()?probe.version():trim(c.version);
         var params=new Object[]{trim(c.label),c.driver,family,version,addr.host(),addr.port(),addr.database(),c.account,
-            meta.secret(password,id,true),trim(c.charset),json.writeValueAsString(c.properties),direct,json.writeValueAsString(addr.parameters()),id};
+            meta.secret(password,id,true),trim(c.charset),json.writeValueAsString(c.properties),direct,json.writeValueAsString(addr.parameters()),vendor,template,id};
         if(c.id==null)db.update("""
-            INSERT INTO mdm_db_connection(label,driver_id,family,version,host,port,database_nm,account,secret,charset,properties,jdbc_url,parameters,id,tested_at)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?::jsonb,?,?::jsonb,?,now())
+            INSERT INTO mdm_db_connection(label,driver_id,family,version,host,port,database_nm,account,secret,charset,properties,jdbc_url,parameters,vendor,url_template,id,tested_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?::jsonb,?,?::jsonb,?,?,?,now())
             """,params);
         else db.update("""
             UPDATE mdm_db_connection SET label=?,driver_id=?,family=?,version=?,host=?,port=?,database_nm=?,account=?,secret=?,
-                charset=?,properties=?::jsonb,jdbc_url=?,parameters=?::jsonb,tested_at=now(),revision=revision+1 WHERE id=?
+                charset=?,properties=?::jsonb,jdbc_url=?,parameters=?::jsonb,vendor=?,url_template=?,tested_at=now(),revision=revision+1 WHERE id=?
             """,params);
         return ok(id);
     }

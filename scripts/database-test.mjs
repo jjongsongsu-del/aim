@@ -54,6 +54,20 @@ export async function testDatabases(
     assert.ok(catalog.drivers.length>=136);
     const pg=catalog.drivers.find(d=>d.driver.id==="postgres-jdbc");
     assert.equal(pg.state,"내장");
+    await send("databases/drivers/postgres-jdbc/properties",null,writer,403);
+    await send("databases/drivers/aim-mongo/properties",null,admin,400);
+    for(const [id,key] of [["postgres-jdbc","ApplicationName"],["mysql8","useSSL"],["mariaDB","tcpKeepAlive"],
+      ["microsoft","encrypt"],["oracle_thin","oracle.net.CONNECT_TIMEOUT"]]){
+      const info=await call("/drivers/"+id+"/properties");
+      const field=info.properties.find(p=>p.key===key);
+      assert.ok(field?.description&&field.defaultValue!=null,id+" properties: "+info.notice);
+      assert.ok(!info.properties.some(p=>/password|secret|user|token|keystore|factory/i.test(p.key)));
+      if(id==="postgres-jdbc"){
+        assert.ok(info.properties.find(p=>p.key==="sslmode").choices.includes("prefer"));
+        assert.ok(info.properties.some(p=>p.key==="socketTimeout"));
+      }
+    }
+    console.log("PASS JDBC property metadata, values, descriptions, choices and permissions across five drivers");
     if(process.argv.includes("--download-jdbc")){
       const h2=catalog.drivers.find(d=>d.driver.id==="h2_server");
       assert.equal(await call("/drivers/download",{id:h2.driver.id}),"설치됨");
@@ -74,6 +88,9 @@ export async function testDatabases(
       assert.equal((await roundtrip.json()).data.installed,true);
       const tibero=catalog.drivers.find(d=>d.driver.id==="aim-tibero");
       assert.equal(await call("/drivers/download",{id:tibero.driver.id}),"설치됨");
+      const tbProps=await call("/drivers/"+tibero.driver.id+"/properties");
+      assert.ok(tbProps.properties.some(p=>p.key==="read_timeout"&&p.defaultValue==="0"));
+      assert.match(tbProps.notice,/참고용/);
       const tbFile=tibero.libraries[0].file;
       const otherBytes=await (await fetch(url+"databases/drivers/files/"+tbFile,{headers:admin})).arrayBuffer();
       assert.equal((await upload(file,otherBytes)).status,400);
@@ -93,6 +110,9 @@ export async function testDatabases(
       await send("databases/drivers/save",{...h2.driver,jars:file,className:"com.tmax.tibero.jdbc.TbDriver"},admin,400);
       console.log("PASS JDBC driver discovery, class origin, isolation and admin checks");
       const custom=await call("/drivers/save",{...h2.driver,id:"",name:"H2 검증",jars:h2.libraries[0].file});
+      const h2Props=await call("/drivers/"+custom+"/properties");
+      assert.ok(h2Props.properties.some(p=>p.key==="LOCK_TIMEOUT"&&p.defaultValue==="2000"));
+      assert.match(h2Props.notice,/참고용/);
       const list=(await call("/drivers")).drivers;
       assert.deepEqual(list.find(r=>r.driver.id===custom).linked,[file]);
       assert.deepEqual(list.find(r=>r.driver.id===h2.driver.id).linked,[file]);
@@ -107,6 +127,42 @@ export async function testDatabases(
     await send("databases/connections/save",{...profile,password:"wrong"},admin,400);
     assert.equal((await call("/connections")).length,0);
     assert.ok((await call("/connections/test",profile)).schemas.includes(a));
+    const base="jdbc:postgresql://{host}:{port}/{database}";
+    const parseInput={driver:"postgres-jdbc",port:15438,template:base,jdbcUrl:"jdbc:postgresql://db.example/analytics?sslmode=require"};
+    await send("databases/connections/parse",parseInput,writer,403);
+    assert.deepEqual(await call("/connections/parse",parseInput),
+      {host:"db.example",port:15438,database:"analytics",parameters:{},options:{sslmode:"require"}});
+    const overridden=await call("/connections/parse",{...parseInput,template:base+"?sslmode=disable",
+      jdbcUrl:parseInput.jdbcUrl+"&currentSchema=public&connectTimeout=9"});
+    assert.deepEqual(overridden.options,{sslmode:"require",currentschema:"public",connecttimeout:"9"});
+    const sql=await call("/connections/parse",{driver:"microsoft",port:1433,
+      jdbcUrl:"jdbc:sqlserver://db.example;databaseName=Sales;encrypt=true;trustServerCertificate=false;"});
+    assert.equal(sql.database,"Sales");
+    assert.deepEqual(sql.options,{encrypt:"true",trustservercertificate:"false"});
+    for(const jdbcUrl of ["","jdbc:mysql://db.example:3306/test","jdbc:postgresql://db.example:0/test",
+      "jdbc:postgresql://db.example:65536/test",parseInput.jdbcUrl+"&password=test",
+      parseInput.jdbcUrl+"&sslMode=disable",parseInput.jdbcUrl+"&socketFactory=test"]){
+      await send("databases/connections/parse",{...parseInput,jdbcUrl},admin,400);
+    }
+    assert.equal((await call("/connections")).length,0);
+    console.log("PASS address-only URL parsing, role check, no credentials or target connection, invalid ports");
+    for(const template of ["",base+"?password=bad",base+"?socketFactory=bad",base.replace("{host}","localhost"),
+      base.replace("postgresql","mysql"),base.replace(":{port}",""),base.replace("{database}","{unknown}")]){
+      await send("databases/connections/test",{...profile,template},admin,400);
+    }
+    await send("databases/connections/test",{...profile,vendor:""},admin,400);
+    await send("databases/connections/test",{...profile,vendor:"MongoDB"},admin,400);
+    assert.ok((await call("/connections/test",{...profile,jdbcUrl:"jdbc:postgresql://127.0.0.1/mdm"})).schemas.includes(a));
+    const local={...profile,label:"개별 설정",vendor:"업무 DB",template:base+"?sslmode=disable"};
+    const localId=await call("/connections/save",local);
+    const updated={...local,id:localId,revision:0,template:base+"?sslmode=prefer",vendor:"수정 DB"};
+    await send("databases/connections/save",{...updated,password:""},admin,400);
+    await call("/connections/save",updated);
+    const restored=(await call("/connections")).find(c=>c.id===localId);
+    assert.equal(restored.template,updated.template);
+    assert.equal(restored.vendor,updated.vendor);
+    await call("/connections/delete",{id:localId,revision:1});
+    console.log("PASS connection override validation, update, credential reuse guard and direct URL port fallback");
     const jdbcUrl="jdbc:postgresql://127.0.0.1:15438/mdm?sslmode=disable";
     for(const bad of [jdbcUrl+"&password=fake",jdbcUrl.replace("15438","15439"),"jdbc:mysql://127.0.0.1:15438/mdm",jdbcUrl+"&socketFactory=bad"]){
       await send("databases/connections/test",{...profile,jdbcUrl:bad},admin,400);
@@ -122,6 +178,9 @@ export async function testDatabases(
     const saved=(await call("/connections"))[0];
     assert.equal(saved.uses,2);
     assert.equal(saved.vendor,"사내 PostgreSQL");
+    assert.equal(saved.template,pg.driver.template);
+    await send("databases/connections/save",{...profile,id:connection,revision:0,vendor:"다른 종류"},admin,400);
+    await send("databases/connections/save",{...profile,id:connection,revision:0,template:base+"?sslmode=disable"},admin,400);
     await send("databases/drivers/save",{...pg.driver,id:driver,vendor:"변경 불가"},admin,400);
     assert.equal(saved.jdbcUrl,jdbcUrl);
     assert.equal(saved.family,"SQL");

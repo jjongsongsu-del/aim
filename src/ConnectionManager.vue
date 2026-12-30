@@ -4,7 +4,9 @@ import {computed, ref, onMounted, onActivated, watch} from "vue";
 import {FileArchive, Server, Upload, X, Plus, Search, Download, ArrowRight, Copy, RefreshCw, CheckCircle2, PlugZap, Save, Trash2} from "lucide-vue-next";
 import ServerJarPicker from "./ServerJarPicker.vue";
 import JdbcClassPicker, {type JdbcCandidate} from "./JdbcClassPicker.vue";
+import JdbcPropertyPicker from "./JdbcPropertyPicker.vue";
 import {settingsForClass, sameSettings, type JdbcProfile} from "./jdbcDefaults";
+import {joinJdbcOptions,splitJdbcOptions,optionIssue,type OptionPair} from "./jdbcOptions";
 import {useSession} from "./session";
 import {tabs} from "./adminMenu";
 const props=defineProps<{mode:number}>();
@@ -14,13 +16,13 @@ const steps=["시스템","DB연결드라이버","DB연결정보","데이터베�
 const name=steps[props.mode];
 type Driver=JdbcProfile&{autoLibraries:boolean;artifacts:string;jars:string;site:string;uses:number;revision:number};
 type DriverRow={linked:string[];template:string;driver:Driver;libraries:{url:string;file:string}[];state:string};
-type Profile={jdbcUrl:string;parameters:Record<string,string>;jobs:number;id:string;label:string;driver:string;driver_name:string;vendor:string;host:string;port:number;database:string;family:string;account:string;version:string;charset:string;properties:Record<string,string>;uses:number;revision:number;tested_at:string};
+type Profile={template:string;jdbcUrl:string;parameters:Record<string,string>;jobs:number;id:string;label:string;driver:string;driver_name:string;vendor:string;host:string;port:number;database:string;family:string;account:string;version:string;charset:string;properties:Record<string,string>;uses:number;revision:number;tested_at:string};
 type System={code:string;id:string;name:string;description:string};
 const blankDriver=():Driver=>({autoLibraries:false,category:"SQL",id:"",name:"",vendor:"",template:"jdbc:vendor://{host}:{port}/{database}",port:0,className:"",artifacts:"",jars:"",site:"",uses:0,preset:false,revision:0});
-const blankProfile=()=>({jobs:0,id:"",label:"",family:"SQL",jdbcUrl:"",parameters:{} as Record<string,string>,driver:"",version:"",host:"",port:0,database:"",account:"",password:"",charset:"",revision:0,uses:0,tested_at:""});
+const blankProfile=()=>({vendor:"",template:"",jobs:0,id:"",label:"",family:"SQL",jdbcUrl:"",parameters:{} as Record<string,string>,driver:"",version:"",host:"",port:0,database:"",account:"",password:"",charset:"",revision:0,uses:0,tested_at:""});
 const drivers=ref<DriverRow[]>([]),profiles=ref<Profile[]>([]),systems=ref<System[]>([]);
 const driver=ref(blankDriver()),profile=ref(blankProfile()),system=ref<System>({id:"",code:"",name:"",description:""});
-const pairs=ref<{key:string;value:string}[]>([]),jars=ref<string[]>([]);
+const pairs=ref<OptionPair[]>([]),jars=ref<string[]>([]);
 const keyword=ref(""),filter=ref(""),busy=ref(false),error=ref(""),message=ref(""),dirty=ref(false);
 const probe=ref<{version:string;schemas:string[]}>(),ready=ref(false);
 const api=(path:string,body?:object)=>session.call("databases"+path,body);
@@ -31,7 +33,7 @@ const states=computed(()=>[...new Set(drivers.value.map(d=>d.state))]);
 const options=computed(()=>{
   const rows=props.mode===0? systems.value.map(s=>({id:s.id,label:s.name,detail:s.code+" · "+s.description,status:""})):
     props.mode===1?drivers.value.map(({driver:d,state})=>({id:d.id,label:d.name,detail:d.className||"Native",status:state})):
-    profiles.value.map(p=>({id:p.id,label:p.label,detail:p.driver_name+" · "+p.host+":"+p.port+" / "+p.database,status:p.uses+"개 DB"+(p.jobs?" · 작업 "+p.jobs:"")}));
+    profiles.value.map(p=>({id:p.id,label:p.label,detail:(p.vendor===p.driver_name?p.vendor:p.vendor+" / "+p.driver_name)+" · "+p.host+":"+p.port+" / "+p.database,status:p.uses+"개 DB"+(p.jobs?" · 작업 "+p.jobs:"")}));
   return rows.filter(r=>(!filter.value||r.status===filter.value)&&
     (r.label+" "+r.detail+" "+r.id).toLowerCase().includes(keyword.value.trim().toLowerCase()));
 });
@@ -67,13 +69,94 @@ function expandGroups(expand:boolean){
 }
 watch([category,filter,keyword],()=>collapsed.value.clear());
 const direct=ref(false);
+const optionKeys=ref(new Set<string>());
+const optionSource=computed({
+  get:()=>direct.value?profile.value.jdbcUrl.trim():profile.value.template,
+  set:(value:string)=>{if(direct.value)profile.value.jdbcUrl=value;else profile.value.template=value;}
+});
+const urlParts=ref<{base:string;items:OptionPair[]}>({base:"",items:[]});
+// Editing a row also changes the URL. Do not replace the input under the cursor.
+let writingOptions=false;
+watch([optionSource,optionKeys],([text,keys])=>{
+  if(!writingOptions)urlParts.value=splitJdbcOptions(text,keys);
+},{flush:"sync"});
+const urlIssue=computed(()=>optionIssue(urlParts.value.items,optionKeys.value));
+const urlNames=computed(()=>new Set(urlParts.value.items.map(p=>p.key.toLowerCase())));
+const manualPairs=computed(()=>pairs.value.filter(p=>!urlNames.value.has(p.key.trim().toLowerCase())));
+const visiblePairs=computed(()=>[...urlParts.value.items,...manualPairs.value]);
+function updateOptions(){
+  dirty.value=true;
+  probe.value=undefined;
+  message.value=error.value="";
+  if(urlIssue.value)return;
+  writingOptions=true;
+  try{optionSource.value=joinJdbcOptions(urlParts.value.base,urlParts.value.items)}
+  finally{writingOptions=false}
+}
+function removeOption(pair:OptionPair){
+  if(pair.fromUrl){
+    if(referenced.value)return;
+    urlParts.value.items=urlParts.value.items.filter(p=>p!==pair);
+    updateOptions();
+  }else{
+    pairs.value=pairs.value.filter(p=>p!==pair);
+    dirty.value=true;
+  }
+}
 const native=computed(()=>profile.value.driver==="aim-mongo");
 const available=computed(()=>sections.value.find(s=>s.key===profile.value.family)?.items||[]);
-const template=computed(()=>current.value?.template||"");
+// Show the registered text in the editor, but resolve optional JDBC tokens in the URL preview.
+const template=computed(()=>{
+  const raw=profile.value.template;
+  if(raw===current.value?.driver.template)return current.value.template;
+  let t=raw.replace(/[\[\]]/g,"").replace("{username}:{password}@","")
+    .replace(/\{(db|service|sid)\}/g,"{database}");
+  if(t.startsWith("jdbc:sqlserver://{host};"))t=t.replace("{host}","{host}:{port}");
+  if(t.startsWith("jdbc:firebirdsql:"))t=t.replace("{file}","{database}");
+  return t;
+});
+const customized=computed(()=>{
+  const d=current.value?.driver,p=profile.value;
+  return d&&(d.vendor!==p.vendor||d.template!==p.template||d.port!==p.port);
+});
 const network=computed(()=>native.value||template.value.startsWith("jdbc:")&&template.value.includes("{host}")&&template.value.includes("{port}"));
-const oracle=computed(()=>template.value.startsWith("jdbc:oracle:thin:@")&&template.value.endsWith("/{database}"));
+const addressTemplate=computed(()=>splitJdbcOptions(template.value,optionKeys.value).base);
+const oracle=computed(()=>addressTemplate.value.startsWith("jdbc:oracle:thin:@")&&addressTemplate.value.endsWith("/{database}"));
+type Address=Pick<Profile,"host"|"port"|"database"|"parameters">;
+const parsed=ref<Address>(),parseError=ref(""),parsing=ref(false);
+// Keep the fallback port separate from the explicit port in the last pasted URL.
+watch(()=>direct.value?{
+  driver:profile.value.driver,template:profile.value.template,
+  port:Number(profile.value.port)||0,jdbcUrl:profile.value.jdbcUrl.trim()
+}:null,(request,_,onCleanup)=>{
+  parsed.value=undefined;
+  parseError.value="";
+  parsing.value=false;
+  if(!request||!request.jdbcUrl||request.jdbcUrl.includes("{"))return;
+  if(/(?:[?;&](?:user(?:name)?|password|pwd|passwd|token|secret)=|:\/\/[^/?;]*@)/i.test(request.jdbcUrl)){
+    parseError.value="계정과 비밀번호는 URL에서 빼고 ID와 PWD에 입력하세요.";
+    return;
+  }
+  parsing.value=true;
+  const controller=new AbortController();
+  const timer=window.setTimeout(async()=>{
+    try{
+      const result=await session.call("databases/connections/parse",request,controller.signal);
+      if(!controller.signal.aborted){
+        const {host,port,database,parameters}=result;
+        parsed.value={host,port,database,parameters};
+      }
+    }catch(e){
+      if(!controller.signal.aborted)parseError.value=(e as Error).message;
+    }finally{
+      if(!controller.signal.aborted)parsing.value=false;
+    }
+  },200);
+  onCleanup(()=>{window.clearTimeout(timer);controller.abort()});
+},{flush:"sync"});
 const databaseLabel=computed(()=>{
-  if(oracle.value)return profile.value.parameters.oracleMode==="sid"?"SID":"서비스명";
+  if(oracle.value)return (direct.value?parsed.value:profile.value)?.parameters.oracleMode==="sid"?"SID":"서비스명";
+  if(addressTemplate.value.startsWith("jdbc:oracle:thin:@")&&addressTemplate.value.endsWith(":{database}"))return "SID";
   if(template.value.startsWith("jdbc:tibero:"))return "SID";
   if(template.value.startsWith("jdbc:sqlserver:"))return "데이터베이스명";
   if(template.value.includes("schema={database}"))return "스키마명";
@@ -81,22 +164,36 @@ const databaseLabel=computed(()=>{
   if(native.value)return "인증 DB명";
   return "DB명 / 서비스명";
 });
-const suggestions=computed(()=>{
-  const t=template.value;
-  const keys=t.startsWith("jdbc:postgresql:")?["currentSchema","sslmode"]:
-    t.startsWith("jdbc:sqlserver:")?["encrypt","trustServerCertificate"]:
-    /^jdbc:(mysql|mariadb):/.test(t)?["serverTimezone","useSSL"]:oracle.value?["oracle.net.CONNECT_TIMEOUT"]:[];
-  return keys.filter(k=>!pairs.value.some(p=>p.key===k));
-});
+const showProperties=ref(false);
+const usedProperties=computed(()=>[
+  ...pairs.value.map(p=>p.key),...urlNames.value,...(profile.value.charset?["characterEncoding"]:[])
+]);
+function addProperties(items:OptionPair[]){
+  pairs.value.push(...items);
+  dirty.value=true;
+}
 const preview=computed(()=>{
   const p=profile.value;
   const t=oracle.value&&p.parameters.oracleMode==="sid"?template.value.replace("/{database}",":{database}"):template.value;
   const values:Record<string,string|number>={host:p.host,port:p.port,database:p.database,...p.parameters};
   return t.replace(/\{(\w+)\}/g,(token,key)=>String(values[key]||token));
 });
+let autoPreview="";
 function setDirect(next:boolean){
   if(direct.value===next)return;
-  if(next&&(!profile.value.jdbcUrl||profile.value.jdbcUrl.includes("{")))profile.value.jdbcUrl=preview.value;
+  if(!next){
+    const address=parsed.value;
+    const options=urlParts.value.items;
+    direct.value=false;
+    if(address){
+      Object.assign(profile.value,address);
+      const base=splitJdbcOptions(profile.value.template,optionKeys.value).base;
+      profile.value.template=joinJdbcOptions(base,options);
+      syncParameters();
+    }
+    autoPreview=preview.value;
+  }
+  if(next&&(!profile.value.jdbcUrl||autoPreview!==preview.value))profile.value.jdbcUrl=preview.value;
   direct.value=next;dirty.value=true;
 }
 watch([profile,pairs,direct],()=>{probe.value=undefined;message.value=error.value="";},{deep:true,flush:"sync"});
@@ -112,6 +209,7 @@ const originalPresets=new Map<string,JdbcProfile>();
 async function load(){
   if(props.mode===0){systems.value=(await api("?manage=true")).systems;return}
   const data=await api("/drivers");
+  if(props.mode===2)optionKeys.value=new Set<string>(data.urlOptionKeys);
   if(props.mode===1)for(const {driver:d} of data.drivers as DriverRow[]){
     if(d.preset&&!originalPresets.has(d.id))originalPresets.set(d.id,d);
   }
@@ -141,16 +239,30 @@ function refresh(){return run(async()=>{
 })}
 onMounted(refresh);
 onActivated(()=>{if(ready.value&&!busy.value)run(load)});
-function pickDriver(){
+function applyDriverDefaults(){
   const d=current.value?.driver;
+  profile.value.vendor=d?.vendor??"";
+  profile.value.template=d?.template??"";
   profile.value.port=d?.port||0;
-  profile.value.parameters={};
-  if(oracle.value)profile.value.parameters.oracleMode="service";
-  if(template.value.includes("{scheme}"))profile.value.parameters.scheme="https";
-  if(template.value.includes("{sqlDialect}"))profile.value.parameters.sqlDialect="tree";
-  profile.value.jdbcUrl=profile.value.version=profile.value.password="";
-  profile.value.host=profile.value.database=profile.value.account=profile.value.charset="";
+  profile.value.jdbcUrl="";
   direct.value=false;
+  dirty.value=true;
+  syncParameters();
+}
+function syncParameters(){
+  const params=profile.value.parameters;
+  for(const key of Object.keys(params)){
+    if(key==="oracleMode"?!oracle.value:!template.value.includes("{"+key+"}"))delete params[key];
+  }
+  if(oracle.value)params.oracleMode??="service";
+  if(template.value.includes("{scheme}"))params.scheme??="https";
+  if(template.value.includes("{sqlDialect}"))params.sqlDialect??="tree";
+}
+function pickDriver(){
+  profile.value.parameters={};
+  applyDriverDefaults();
+  profile.value.version=profile.value.password="";
+  profile.value.host=profile.value.database=profile.value.account=profile.value.charset="";
   pairs.value=[];
 }
 function copy(){
@@ -159,12 +271,16 @@ function copy(){
   dirty.value=true;message.value=error.value="";
 }
 function payload(){
-  if(pairs.value.some(p=>!p.key.trim())||new Set(pairs.value.map(p=>p.key.trim().toLowerCase())).size!==pairs.value.length)
+  if(urlIssue.value)throw Error(urlIssue.value);
+  if(!profile.value.vendor.trim())throw Error("DB 종류를 입력하세요.");
+  if(!direct.value&&(!Number.isInteger(profile.value.port)||profile.value.port<1||profile.value.port>65535))
+    throw Error("기본 포트를 1부터 65535 사이의 정수로 입력하세요.");
+  if(manualPairs.value.some(p=>!p.key.trim())||new Set(manualPairs.value.map(p=>p.key.trim().toLowerCase())).size!==manualPairs.value.length)
     throw Error("추가연결정보의 속성명을 중복 없이 입력하세요.");
-  if(direct.value&&!profile.value.jdbcUrl.trim())throw Error("JDBC 연결 URL을 입력하세요.");
-  return {...profile.value,id:profile.value.id||null,port:Number(profile.value.port)||0,
+  if(direct.value&&!parsed.value)throw Error(parseError.value||"JDBC 연결 URL을 확인하세요.");
+  return {...profile.value,...parsed.value,id:profile.value.id||null,port:parsed.value?.port||Number(profile.value.port)||0,
     jdbcUrl:direct.value?profile.value.jdbcUrl.trim():"",parameters:direct.value?{}:profile.value.parameters,
-    properties:Object.fromEntries(pairs.value.map(p=>[p.key.trim(),p.value]))}
+    properties:Object.fromEntries(manualPairs.value.map(p=>[p.key.trim(),p.value]))}
 }
 async function test(){
   probe.value=undefined;
@@ -440,18 +556,29 @@ async function saveFile(file:string){
             </select>
           </label>
           <p v-if="!current">DB 유형을 선택한 후 연결할 드라이버를 선택하세요.</p>
-          <p v-else-if="!network">이 드라이버는 네트워크 수집을 지원하지 않습니다. 호스트와 포트가 있는 드라이버를 선택하세요.<br>{{template}}</p>
           <template v-else>
+            <label :class="{wide:direct}">DB 종류 *<input v-model.trim="profile.vendor" maxlength="100" :readonly="referenced||native" /></label>
+            <label v-if="!direct">기본 포트 (PORT) *<input v-model.number="profile.port" type="number" min="1" max="65535" :readonly="referenced" /></label>
+            <label class="wide">URL 템플릿
+              <input v-model.trim="profile.template" maxlength="1024" spellcheck="false" :readonly="referenced||native||direct"
+                @input="syncParameters" placeholder="jdbc:…://{host}:{port}/{database}" />
+            </label>
+            <div v-if="!referenced" class="wide profileDefaults">
+              <small>{{direct?'포트와 템플릿은 자동 생성에서 수정하세요.':native?'MongoDB는 네이티브 연결을 사용합니다.':'수정한 값은 이 연결정보에만 저장됩니다.'}}</small>
+              <button type="button" :disabled="!customized&&!direct" @click="applyDriverDefaults">드라이버 기본값 적용</button>
+            </div>
+          </template>
+          <p v-if="current&&!network">네트워크 수집에는 {host}와 {port}가 포함된 URL 템플릿이 필요합니다.</p>
+          <template v-if="current&&network">
           <p v-if="!['설치됨','내장'].includes(current.state)">드라이버 파일을 먼저 설치하세요. <button @click="emit('navigate',tabs[19])">DB연결드라이버 관리</button></p>
           <h3>연결 설정
             <span v-if="!native" class="tools modes">
-              <button :disabled="referenced" :aria-pressed="!direct" @click="setDirect(false)">자동 생성</button>
-              <button :disabled="referenced" :aria-pressed="direct" @click="setDirect(true)">URL 직접 입력</button>
+              <button :disabled="referenced||parsing||!!urlIssue" :aria-pressed="!direct" @click="setDirect(false)">자동 생성</button>
+              <button :disabled="referenced||!!urlIssue" :aria-pressed="direct" @click="setDirect(true)">URL 직접 입력</button>
             </span>
           </h3>
           <template v-if="!direct">
             <label>DB URL *<input v-model.trim="profile.host" placeholder="호스트명 또는 IP 주소" :readonly="referenced"></label>
-            <label>PORT *<input v-model.number="profile.port" type="number" min="1" max="65535" :readonly="referenced"></label>
             <label v-if="oracle">Oracle 연결 방식<select v-model="profile.parameters.oracleMode" :disabled="referenced">
               <option value="service">서비스명</option><option value="sid">SID</option>
             </select></label>
@@ -461,26 +588,39 @@ async function saveFile(file:string){
             <label v-if="template.includes('{sqlDialect}')">SQL 방언<select v-model="profile.parameters.sqlDialect" :disabled="referenced"><option>tree</option><option>table</option></select></label>
           </template>
           <label class="wide">{{native?'연결 URL':'JDBC 연결 URL'}}
-            <textarea v-if="direct" v-model="profile.jdbcUrl" :readonly="referenced" :placeholder="template" rows="2" spellcheck="false"/>
+            <textarea v-if="direct" v-model="profile.jdbcUrl" :readonly="referenced" :placeholder="template"
+              :aria-invalid="!!parseError" maxlength="2048" rows="2" spellcheck="false"/>
             <textarea v-else readonly class="preview" :value="preview" rows="2"/>
           </label>
-          <small v-if="direct" class="wide">형식 예시 · {{template}}<br>계정과 비밀번호는 아래에 따로 입력하세요.</small>
+          <div v-if="direct" class="wide parsedAddress" :aria-busy="parsing">
+            <label>DB URL<input readonly :value="parsed?.host??''" placeholder="호스트명 또는 IP 주소"></label>
+            <label>PORT<input readonly :value="parsed?.port??''" placeholder="포트"></label>
+            <label v-if="template.includes('{database}')">{{databaseLabel}}<input readonly :value="parsed?.database??''" placeholder="DB명"></label>
+            <small class="wide" role="status" :class="{parseError}">
+              {{parseError||(parsing?'URL 확인 중…':parsed?'URL에서 연결 정보를 가져왔습니다. 계정과 비밀번호는 아래에 따로 입력하세요.':'선택한 드라이버의 JDBC 연결 URL을 입력하세요.')}}
+            </small>
+          </div>
           <label>ID *<input v-model.trim="profile.account" autocomplete="off" :readonly="referenced"></label>
           <label>PWD *<input type="password" v-model="profile.password" autocomplete="new-password" :placeholder="profile.id?'접속 설정이 같으면 공란 유지':''"></label>
           <template v-if="!native">
           <label>언어셋<input v-model.trim="profile.charset" placeholder="기본값 또는 UTF-8"></label>
-          <h3>추가연결정보<button @click="pairs.push({key:'',value:''});dirty=true"><Plus/>속성 추가</button></h3>
-          <div v-if="suggestions.length" class="wide tools suggestions">
-            <button v-for="key in suggestions" :key="key" @click="pairs.push({key,value:''});dirty=true"><Plus/>{{key}}</button>
+          <h3>추가연결정보<button @click="showProperties=true"><Plus/>속성 추가</button></h3>
+          <small v-if="urlParts.items.length" class="wide optionNote">
+            {{referenced?'사용 중인 URL 옵션은 복사 후 수정하세요.':'URL 표시가 있는 속성을 수정하거나 삭제하면 '+(direct?'JDBC 연결 URL':'URL 템플릿')+'에 반영됩니다.'}}
+            <span v-if="manualPairs.length!==pairs.length">이름이 겹치는 수동 속성은 URL 값이 우선하며 저장에서 제외됩니다.</span>
+          </small>
+          <div class="wide tools optionRow" v-for="(pair,i) in visiblePairs" :key="i">
+            <em v-if="pair.fromUrl">URL</em>
+            <input v-model.trim="pair.key" placeholder="속성명" :aria-label="'속성명 '+(i+1)" :readonly="pair.fromUrl&&referenced"
+              @input="pair.fromUrl&&updateOptions()">
+            <input v-model="pair.value" placeholder="값" :aria-label="'속성값 '+(i+1)" :readonly="pair.fromUrl&&referenced"
+              @input="pair.fromUrl&&updateOptions()">
+            <button @click="removeOption(pair)" :disabled="pair.fromUrl&&referenced" :aria-label="'속성 삭제 '+(i+1)" title="속성 삭제"><Trash2/></button>
           </div>
-          <div class="wide tools" v-for="(pair,i) in pairs" :key="i">
-            <input v-model.trim="pair.key" placeholder="속성명" :aria-label="'속성명 '+(i+1)">
-            <input v-model="pair.value" placeholder="값" :aria-label="'속성값 '+(i+1)">
-            <button @click="pairs.splice(i,1);dirty=true" title="속성 삭제"><Trash2/></button>
-          </div>
+          <small v-if="urlIssue" class="wide parseError" role="alert">{{urlIssue}}</small>
           </template>
           <div class="wide tools">
-            <button @click="run(test)" :disabled="!['설치됨','내장'].includes(current.state)"><PlugZap/>연결 테스트</button>
+            <button @click="run(test)" :disabled="!profile.vendor||!!urlIssue||(direct&&!parsed)||!['설치됨','내장'].includes(current.state)"><PlugZap/>연결 테스트</button>
             <span v-if="probe" class="success"><CheckCircle2/>연결 성공 · {{probe.schemas.length}}개 스키마</span>
             <small v-else>{{profile.tested_at?'최근 확인 '+new Date(profile.tested_at).toLocaleString():'테스트에 성공하면 저장할 수 있습니다.'}}</small>
           </div>
@@ -490,6 +630,10 @@ async function saveFile(file:string){
     </section>
   </div>
   <ServerJarPicker v-if="showServerFiles" :linked="jars" :driver-name="driver.name" @add="names=>run(()=>addFiles(names))" @close="showServerFiles=false"/>
+  <JdbcPropertyPicker v-if="showProperties&&mode===2&&current" :key="current.driver.id"
+    :driver-id="current.driver.id" :driver-name="current.driver.name"
+    :used="usedProperties" :remaining="Math.max(0,40-pairs.length)"
+    @add="addProperties" @close="showProperties=false"/>
   <JdbcClassPicker v-if="classOptions" :files="jars" :candidates="classOptions" :current="driver.className" :locked="locked" @select="selectClass" @close="classOptions=undefined"/>
 </div>
 </template>
@@ -532,6 +676,13 @@ em{font-style:normal;background:#eef2f8;color:#4e627d;padding:4px 7px;border-rad
 .installed,.success{color:#14745a;background:#e2f7ee}
 .editor{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-content:start;gap:14px;padding:10px 6px 10px 2px;border:0;border-top:1px solid #e2e8f2;margin:0}
 .editor label{display:grid;gap:6px;min-width:0;font-weight:600}
+.parsedAddress{display:grid;grid-template-columns:minmax(0,1.3fr) 80px minmax(0,1fr);gap:8px 12px}
+.parsedAddress input{background:#f4f7fc;color:#244773}
+.parseError{color:#a12922}
+.optionRow em{color:#1554ac;background:#e8f0ff;font-weight:600}
+.optionNote span{display:block;color:#915111}
+.editor .optionRow input{width:0}
+@media(max-width:1150px){.parsedAddress{grid-template-columns:minmax(0,1fr) 80px}.parsedAddress label:nth-child(3){grid-column:1/-1}}
 .editor label input:not([type=checkbox]),.editor select,.editor textarea{min-width:0;width:100%;font-weight:400}
 .wide,h3,p{grid-column:1/-1;margin:0;overflow-wrap:anywhere}
 h3{font-size:14px;justify-content:space-between}
@@ -565,11 +716,9 @@ svg{width:16px;height:16px}
 .jarRow button{flex:none;height:28px;padding:0 6px;font-size:12px}
 .jarRow button:last-child{color:#aa3442}
 .library summary{font-size:12px;color:#456188;cursor:pointer}
-.suggestions button{font-size:12px;color:#255caa}
 .editor textarea{font-family:Consolas,monospace;resize:vertical;min-height:60px}
 .modes button[aria-pressed=true]{background:#e7efff;border-color:#6999e2;color:#154db2}
 .modes button{font-size:12px;padding:0 9px}
-.suggestions{flex-wrap:wrap}
 .message{max-height:105px;overflow:auto}
 .tools.groupTools select{flex:1;min-width:0;max-width:none;width:0}
 .groupTools button{flex-shrink:0;padding:0 8px}

@@ -71,7 +71,7 @@ async function act(save:boolean){
    <label class="profile">DB 연결정보
      <select v-model="connection" aria-label="DB 연결정보" @change="pick">
        <option value="">관리자에 등록된 연결정보 선택</option>
-       <option v-for="p in profiles" :key="p.id" :value="p.id">{{p.label}} · {{p.driver}} {{p.version}}</option>
+       <option v-for="p in profiles" :key="p.id" :value="p.id">{{p.label}} · {{p.vendor===p.driver?p.driver:p.vendor+' / '+p.driver}} {{p.version}}</option>
      </select>
    </label>
    <p v-if="!busy&&!profiles.length&&!error">등록된 JDBC 연결정보가 없습니다. 관리자 → DB연결정보 관리에서 등록하거나 직접 입력하세요.</p>

@@ -14,9 +14,11 @@ export async function testGeneration(send,writer,reviewer,admin,url,db,schema,pa
  const source={system:"고객계",label:"고객DB",vendor:"PostgreSQL",host:"127.0.0.1",port:15438,database:"mdm",account:"mdm",password,schemas:[a,b]};
  await send(root,{title:"권한검증",method:"DB"},writer,403);
  const job="/"+await call("",{title:"통합수집",method:"DB"});
- const connection=await send("databases/connections/save",{...source,label:"자동생성용 PostgreSQL",driver:"postgres-jdbc",family:"RDBMS",charset:"",properties:{ApplicationName:"AiMGeneration"}},admin);
+ const connection=await send("databases/connections/save",{...source,label:"자동생성용 PostgreSQL",driver:"postgres-jdbc",family:"RDBMS",charset:"",properties:{ApplicationName:"AiMGeneration"},
+   vendor:"수집용 PostgreSQL",template:"jdbc:postgresql://{host}:{port}/{database}?sslmode=disable"},admin);
  const choices=await call(job+"/connections");
  assert.equal(choices.profiles[0].id,connection);
+ assert.equal(choices.profiles[0].vendor,"수집용 PostgreSQL");
  assert.ok(!("account" in choices.profiles[0])&&!JSON.stringify(choices).includes(password));
  await send(root+job+"/connections",null,writer,404);
  await send(root+job,null,writer,404);

@@ -85,7 +85,7 @@ class GenerationApi {
         check(access(u,job,null).method.equals("DB"),"DB연결 작업만 가능합니다.");
         requireConnect(u);
         return ok(Map.of("profiles",sql.queryForList("""
-            SELECT c.id,c.label,d.vendor,d.name AS driver,c.version
+            SELECT c.id,c.label,c.vendor,d.name AS driver,c.version
             FROM mdm_db_connection c JOIN mdm_jdbc_driver d ON d.id=c.driver_id
             WHERE d.id<>'aim-mongo' ORDER BY c.label
             """),"systems",sql.queryForList("SELECT code,name FROM mdm_db_system ORDER BY name"),
